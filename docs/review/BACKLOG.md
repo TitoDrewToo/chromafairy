@@ -11,7 +11,7 @@ Review date: 2026-08-25. These are real or plausible concerns that did not clear
 
 ## Input, abuse, and storage
 
-- `app/actions/inquiries.ts:66-111` treats notification as best effort and returns success after the inquiry is saved even when `RESEND_API_KEY` is missing or Resend fails. This is a known seeded behavior; it should surface operationally but is not data loss.
+- Closed: inquiry notification was removed. Inquiries are saved to the Studio inbox and handled through operator-reviewed Gmail drafts.
 - `app/actions/inquiries.ts:39-40` uses an in-memory rate-limit map. Vercel instances do not share it, so distributed abuse can exceed the intended five-per-window limit.
 - `app/api/errors/route.ts:8-10,25-30` also rate-limits in memory; multiple instances can bypass the 30-per-minute bucket. The endpoint is intentionally self-safe and accepts only sanitized error records.
 - `supabase/schema.sql` makes the artwork bucket publicly readable at bucket scope. Draft or orphaned object paths are not enumerable through the public metadata policies, but anyone holding a path can fetch the object.

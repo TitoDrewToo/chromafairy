@@ -44,7 +44,7 @@ export const studioHints = {
   shipping: "Packing size/weight — only needed later if shipping automation is switched on.",
   save: "Save this piece.",
   cancel: "Discard changes and go back.",
-  replyEmail: "Opens your email app to reply to this lead.",
+  replyEmail: "Opens a prepared Gmail draft for review. Send it yourself, then mark the inquiry replied.",
   closeInquiry: "Mark this inquiry handled so it drops off your active list.",
   archiveInquiry: "Hide this inquiry from the active inbox while keeping it stored in your records.",
   restoreInquiry: "Return this inquiry to the active Studio inbox.",

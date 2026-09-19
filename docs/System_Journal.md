@@ -28,7 +28,7 @@
 - Gotchas: atomic availability-check + insert (no double-booking); timezone **Asia/Manila**; `self_booking` is off by default.
 
 ## inquiries — piece + commission leads
-- Two flows: piece inquiry (product page) + commission inquiry (home). The insert is **server-side and hardened**: validate the work UUID, confirm it's non-draft, and **derive `work_title_snapshot` from the DB** (ignore any client value); honeypot/length/email checks + rate limit. Notification marks `notified_at` (real email is a stub pending Resend). Files: `components/inquiry-form.tsx`, `app/actions/inquiries.ts`.
+- Two flows: piece inquiry (product page) + commission inquiry (home). The insert is **server-side and hardened**: validate the work UUID, confirm it's non-draft, and **derive `work_title_snapshot` from the DB** (ignore any client value); honeypot/length/email checks + rate limit. Inquiries remain in the Studio inbox; automated inquiry email is intentionally disabled. Files: `components/inquiry-form.tsx`, `app/actions/inquiries.ts`.
 - Gotcha: never trust client-supplied `work_id`/snapshot (that was the pre-hardening bug).
 
 ## auth — sign-in, invite, password reset, users
