@@ -5,7 +5,7 @@ import { getArtworkTransformUrl } from "../../lib/catalogue";
 import { blendPalettes, DEFAULT_PALETTE, extractSwatches, type RGB, type Swatch } from "../../lib/flow-gallery/palette";
 import { CORRIDOR, type Hanging, type Layout } from "../../lib/flow-gallery/layout";
 import { DUST_FRAGMENT, DUST_VERTEX, PAINTING_FRAGMENT, PAINTING_VERTEX, SURFACE_FRAGMENT, SURFACE_VERTEX, WATER_FRAGMENT, WATER_VERTEX } from "./shaders";
-import { BURST_RATE, CHROMA_STREAK_INTENSITY, CHROMA_STREAK_SPEED, CURL_AMOUNT, FLOOR_DARKNESS, FLOOR_REFLECTION, FORM_DENSITY, FORM_SCALE, NEBULA_WASH, PAINTING_FLOW_AMPLITUDE, SCROLL_DIRECTION, SHOOTING_STARS, STAR_DENSITY, WARP_ON_WALK, WATERCOLOR_GRAIN, WATER_AGITATION, WATER_RIPPLE_STRENGTH } from "./tuning";
+import { FLOOR_DARKNESS, FLOOR_REFLECTION, GLASS_EDGE, NEBULA_AMOUNT, PAINTING_FLOW_AMPLITUDE, SCROLL_DIRECTION, SKY_BRIGHTNESS, SKY_RING_COUNT, SKY_RING_SCALE, SKY_SATURATION, STAR_DENSITY, WARP_ON_WALK, WATERCOLOR_GRAIN, WATER_AGITATION, WATER_RIPPLE_STRENGTH } from "./tuning";
 
 export type EngineState = { wing: number; focus: number };
 
@@ -188,32 +188,33 @@ export function createFlowGallery(options: EngineOptions): FlowGalleryController
   const flowU = { value: reducedMotion ? 0 : 1 };
   const waterTimeU = { value: 0 }; // water clock (advances faster while agitated)
   const agitU = { value: 0 };
-  const warpU = { value: 0 };
-  const seamU = { value: 0 }; // 1 near the loop seam: the seam burst blooms as you pass
+  const warpU = { value: 0 };   // warp streak strength (walking only)
+  const warpTU = { value: 0 };  // warp clock: advances with signed walking speed, so streaks rush out (or in, walking back)
   const LOOP = layout.length;
   const GHOST = 36; // how far beyond the seam the hall is duplicated (a little more than the fog distance)
   const PERIODS = Math.max(1, Math.ceil(GHOST / LOOP));
-  const cells = Math.max(1, Math.round(LOOP / 7));
   const circ = (d: number) => d - LOOP * Math.round(d / LOOP); // shortest signed distance along the loop
   const nWings = layout.wings.length;
   const wingDist = (a: number, b: number) => { const d = Math.abs(a - b); return Math.min(d, nWings - d); };
-  // Everything the wall/ceiling form field needs; walls, ceiling and the floor's procedural mirror share these objects.
-  const bandUniforms = {
-    uTime: timeU, uFlow: flowU, uSB: { value: 0 }, uDir: { value: 1 }, uSoft: { value: 3.4 }, uStars: { value: STAR_DENSITY },
-    uStreak: { value: CHROMA_STREAK_INTENSITY }, uStreakSpeed: { value: CHROMA_STREAK_SPEED }, uWarp: warpU, uSeam: seamU,
-    uCells: { value: cells }, uCellLen: { value: LOOP / cells }, uFormN: { value: mobile ? 2 : 3 }, uFormScale: { value: FORM_SCALE }, uDensity: { value: FORM_DENSITY },
-    uCurl: { value: CURL_AMOUNT }, uBurstRate: { value: BURST_RATE }, uBurstK: { value: 1 }, uWash: { value: NEBULA_WASH }, uWashDetail: { value: 1 }, uShoot: { value: SHOOTING_STARS }, uGrain: { value: WATERCOLOR_GRAIN },
+  // Everything the deep sky needs; the glass walls, ceiling and the floor's procedural mirror share these objects.
+  // The sky depends on view direction only, so it is seamless across the loop; the parallax phase uPar is periodic.
+  const skyUniforms = {
+    uTime: timeU, uFlow: flowU, uSB: { value: 0 }, uDir: { value: 1 }, uSoft: { value: 3.4 },
     uA: { value: shown[0] }, uB: { value: shown[Math.min(1, shown.length - 1)] },
-    uHalf: { value: hw }, uHeight: { value: CORRIDOR.height }, uFog: { value: fogColor }, uFogRange: { value: fogRange },
+    uRingN: { value: SKY_RING_COUNT }, uRingScale: { value: SKY_RING_SCALE }, uSat: { value: SKY_SATURATION }, uBright: { value: SKY_BRIGHTNESS },
+    uNebula: { value: NEBULA_AMOUNT }, uNebOct: { value: mobile ? 4 : 5 }, uStars: { value: STAR_DENSITY }, uStri: { value: mobile ? 2 : 3 }, uGrain: { value: WATERCOLOR_GRAIN },
+    uWarp: warpU, uWarpT: warpTU, uFwd: { value: new THREE.Vector3(0, 0, -1) }, uPar: { value: 0 },
+    uHalf: { value: hw }, uHeight: { value: CORRIDOR.height }, uGlass: { value: GLASS_EDGE }, uPanel: { value: LOOP / Math.max(1, Math.round(LOOP / CORRIDOR.step)) },
+    uFog: { value: fogColor }, uFogRange: { value: fogRange },
   };
 
-  // ---- walls + ceiling: cosmic forms --------------------------------------------------------
+  // ---- walls + ceiling: near-invisible glass in front of the deep sky -------------------------
   const built = buildSurfaces(layout, PERIODS); disposables.push(built.geometry, built.floor);
-  const surfaceMaterial = new THREE.ShaderMaterial({ vertexShader: SURFACE_VERTEX, fragmentShader: SURFACE_FRAGMENT, side: THREE.DoubleSide, uniforms: bandUniforms });
+  const surfaceMaterial = new THREE.ShaderMaterial({ vertexShader: SURFACE_VERTEX, fragmentShader: SURFACE_FRAGMENT, side: THREE.DoubleSide, uniforms: skyUniforms });
   disposables.push(surfaceMaterial);
   const surfaces = new THREE.Mesh(built.geometry, surfaceMaterial); surfaces.frustumCulled = false; scene.add(surfaces);
 
-  // ---- floor: black water with a procedural mirror (bands, ceiling and paintings) ---------------
+  // ---- floor: black water with a procedural mirror (deep sky and the nearest paintings) -----------
   const mirror = {
     uPC: { value: Array.from({ length: 4 }, () => new THREE.Vector4()) }, uPS: { value: Array.from({ length: 4 }, () => new THREE.Vector3(1, 1, 0)) },
     uPHas: { value: [0, 0, 0, 0] }, uGlowCol: { value: Array.from({ length: 4 }, () => new THREE.Vector3(1, 0.85, 0.6)) },
@@ -221,7 +222,8 @@ export function createFlowGallery(options: EngineOptions): FlowGalleryController
   };
   const floorMaterial = new THREE.ShaderMaterial({
     vertexShader: WATER_VERTEX, fragmentShader: WATER_FRAGMENT, side: THREE.DoubleSide,
-    uniforms: { ...bandUniforms, ...mirror, uRipple: { value: WATER_RIPPLE_STRENGTH }, uReflect: { value: FLOOR_REFLECTION }, uDark: { value: FLOOR_DARKNESS }, uWalk: { value: 0 }, uWaterT: waterTimeU, uAgit: agitU, uAgitScale: { value: WATER_AGITATION }, uViewer: { value: new THREE.Vector2() }, uPeriod: { value: LOOP } },
+    // the mirror draws the rings with one striation octave: cheaper, and fine stripes under ripples read as marbling
+    uniforms: { ...skyUniforms, uStri: { value: 1 }, ...mirror, uRipple: { value: WATER_RIPPLE_STRENGTH }, uReflect: { value: FLOOR_REFLECTION }, uDark: { value: FLOOR_DARKNESS }, uWalk: { value: 0 }, uWaterT: waterTimeU, uAgit: agitU, uAgitScale: { value: WATER_AGITATION }, uViewer: { value: new THREE.Vector2() }, uPeriod: { value: LOOP } },
   });
   disposables.push(floorMaterial);
   const floorMesh = new THREE.Mesh(built.floor, floorMaterial); floorMesh.rotation.x = -Math.PI / 2; floorMesh.frustumCulled = false; scene.add(floorMesh);
@@ -465,7 +467,7 @@ export function createFlowGallery(options: EngineOptions): FlowGalleryController
 
   // ---- frame loop ---------------------------------------------------------------------------
   let last = performance.now(); let ratio = Math.min(window.devicePixelRatio || 1, maxRatio); let frames = 0; let frameTime = 0; let throttled = false; let maintainClock = 0; let lastWing = -1; let lastFocus = -2; let reported = false; let elapsed = 0;
-  let lowPower = false; let prevS = 0; let walk = 0;
+  let lowPower = false; let prevS = 0; let walk = 0; let warpLevel = 0;
   const nearestFour = () => { const idx = layout.hangings.map((h, i) => [Math.abs(circ(h.s - sCur)), i] as const).sort((a, b) => a[0] - b[0]).slice(0, 4).map((e) => e[1]); while (idx.length < 4) idx.push(idx[0] ?? 0); return idx; };
   const ahead = new THREE.Vector3(); const paintPos = new THREE.Vector3(); const camPos = new THREE.Vector3();
   const nearestHanging = () => { let best = -1; let bd = Infinity; layout.hangings.forEach((h, i) => { const d = Math.abs(circ(h.s - sCur)); if (d < bd) { bd = d; best = i; } }); return { index: best, dist: bd }; };
@@ -496,7 +498,7 @@ export function createFlowGallery(options: EngineOptions): FlowGalleryController
     const boundary = forward ? ws.we : ws.ws;
     const rate = 1 - Math.exp(-dt * 1.4);
     [wing, nb].forEach((i) => shown[i].forEach((v, c) => v.lerp(new THREE.Vector3(...target[i][c]), rate)));
-    bandUniforms.uA.value = shown[wing]; bandUniforms.uB.value = shown[nb]; bandUniforms.uSB.value = boundary; bandUniforms.uDir.value = dir;
+    skyUniforms.uA.value = shown[wing]; skyUniforms.uB.value = shown[nb]; skyUniforms.uSB.value = boundary; skyUniforms.uDir.value = dir;
 
     // paintings: live flow while walking (eases to still when viewed / far / low power), shimmer on hover, halos on approach
     paintings.forEach((p, i) => {
@@ -511,16 +513,18 @@ export function createFlowGallery(options: EngineOptions): FlowGalleryController
       (p.halo.material as THREE.MeshBasicMaterial).opacity = clamp(0.26 + 0.5 * prox + 0.2 * p.hover + shimmer, 0, 1);
     });
     timeU.value = elapsed;
-    // walking: stirs the water, drifts the bands and stretches their streaks toward the vanishing point; all settle in ~2s
-    const speed = clamp(Math.abs(sCur - prevS) / Math.max(dt, 0.001) / 2.4, 0, 1); walk += (speed - walk) * (1 - Math.exp(-dt * 3)); prevS = sCur;
+    // walking: stirs the water (settles over ~2s) and brings on the warp streaks (gone within ~2s of stopping)
+    const vel = (sCur - prevS) / Math.max(dt, 0.001);
+    const speed = clamp(Math.abs(vel) / 2.4, 0, 1); walk += (speed - walk) * (1 - Math.exp(-dt * 3)); prevS = sCur;
     const rise = walk > agitU.value ? 6 : 0.9;
     agitU.value += (walk - agitU.value) * (1 - Math.exp(-dt * rise));
-    warpU.value = reducedMotion ? 0 : agitU.value * WARP_ON_WALK;
+    warpLevel += (walk - warpLevel) * (1 - Math.exp(-dt * (walk > warpLevel ? 5 : 1.8)));
+    warpU.value = reducedMotion || warpLevel < 0.004 ? 0 : warpLevel * WARP_ON_WALK;
+    if (!reducedMotion) warpTU.value += clamp(vel / 2.4, -1.5, 1.5) * dt * 1.6;
     if (!reducedMotion) { waterTimeU.value += dt * (1 + 1.6 * agitU.value * WATER_AGITATION); }
     // floor mirror: the four nearest paintings are mirrored (their real texture when loaded, else a glow in their colour)
     floorMaterial.uniforms.uWalk.value = reducedMotion ? 0 : walk;
     (floorMaterial.uniforms.uViewer.value as THREE.Vector2).set(sCur, 0);
-    seamU.value = 1 - smoothstep(0, 9, Math.min(sCur, LOOP - sCur));
     nearestFour().forEach((idx, k) => {
       const pp = paintings[idx]; const wp = layout.wallPoint(copyNear(pp.hang.s, sCur), pp.hang.side, 0.07);
       mirror.uPC.value[k].set(wp.x, wp.z, wp.nx, wp.nz); mirror.uPS.value[k].set(pp.art.scale.x, pp.art.scale.y, 1);
@@ -532,13 +536,13 @@ export function createFlowGallery(options: EngineOptions): FlowGalleryController
     if (dustCount) updateDust(reducedMotion ? 0 : elapsed);
     if (!reducedMotion) labelMeshes.forEach((m, i) => { m.position.y = 3.05 + Math.sin(elapsed * 0.6 + i) * 0.04; });
 
-    // adaptive quality: if the device cannot hold ~35fps, drop the bursts and nebula detail first, then resolution, then starlight
+    // adaptive quality: if the device cannot hold ~35fps, drop nebula octaves and ring striation detail first, then resolution, then starlight
     frames += 1; frameTime += dt;
     if (frames >= 90) {
       const avg = frameTime / frames; frames = 0; frameTime = 0;
       if (elapsed > 4 && avg > 0.029) {
         lowPower = true;
-        if (bandUniforms.uBurstK.value > 0) { bandUniforms.uBurstK.value = 0; bandUniforms.uWashDetail.value = 0; }
+        if (skyUniforms.uNebOct.value > 3 || skyUniforms.uStri.value > 1) { skyUniforms.uNebOct.value = 3; skyUniforms.uStri.value = 1; }
         else if (ratio > 0.75) { ratio = Math.max(0.75, ratio * 0.85); renderer.setPixelRatio(ratio); resize(); }
         else if (!throttled && dustCount) { throttled = true; dustGeometry.setDrawRange(0, Math.floor(dustCount * 0.35)); }
       }
@@ -547,6 +551,9 @@ export function createFlowGallery(options: EngineOptions): FlowGalleryController
     // camera: faces down the corridor and only follows the path's curve. The one exception is the
     // painting the visitor clicked: then it eases in to frame it, and eases back out when they walk on.
     const p0 = layout.pointAt(sCur); const p1 = layout.pointAt(sCur + 3.4);
+    // sky: the warp's vanishing direction is down the corridor; nearer sky layers yaw with the (periodic) position
+    skyUniforms.uFwd.value.set(Math.sin(p0.h), 0, -Math.cos(p0.h));
+    skyUniforms.uPar.value = (2 * Math.PI * sCur) / LOOP;
     ahead.set(p1.x, CORRIDOR.eye, p1.z);
     camPos.set(p0.x, CORRIDOR.eye, p0.z);
     focusBlend += ((focusIndex >= 0 ? 1 : 0) - focusBlend) * (1 - Math.exp(-dt * (reducedMotion ? 20 : 3.2)));

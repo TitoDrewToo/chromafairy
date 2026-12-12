@@ -1,4 +1,4 @@
-// Shaders for the Flow Gallery: cosmos walls/ceiling, water floor, live paintings, starlight.
+// Shaders for the Flow Gallery: deep sky behind glass walls/ceiling, water floor, live paintings, starlight.
 // All custom shaders write raw sRGB values (no three colour-space conversion), so the screen and the
 // planar reflection render target agree.
 
@@ -16,44 +16,48 @@ float fbm(vec2 p) {
 `;
 
 
-// ---- shared form field: walls, ceiling and the floor's procedural mirror all call wallColor() -------
-// The hall is divided into cells along its (looping) length. Each cell has its own random seed and holds a few
-// distinct FORMS: curling ring forms (Saturn-ring arcs, U and S bends, striated, crisp-edged, bright cores),
-// bokeh / warp bursts that bloom and fade, painterly nebula washes with grain, and shooting-star streaks.
-// Forms live in cell-local coordinates, so the pattern is periodic over the loop and the seam never pops.
-const FORMS = /* glsl */ `
+// ---- deep sky: walls, ceiling and the floor's mirror all call skyColor(direction) ------------------
+// The cosmos is a function of VIEW DIRECTION only (a far field, like a skybox), so it reads as infinitely far
+// away and is seamless across the loop by construction. The walls and ceiling are near-invisible glass in front
+// of it. Layers, back to front: dense star field (+ one flare star), painterly nebula washes with watercolour
+// bleed and grain, two or three huge swept ring arcs with fine striations and luminous cores, and, only while
+// walking, radial warp streaks rushing out of the corridor's vanishing direction. The nearer layers yaw slightly
+// with the visitor's position on the loop (uPar = 2pi * s / loop length, so the parallax is periodic: no seam).
+// Exported on its own so scripts/flow-gallery-stills can render the exact same function offline.
+export const SKY = /* glsl */ `
 uniform float uTime;
 uniform float uFlow;
 uniform float uSB;
 uniform float uDir;
 uniform float uSoft;
-uniform float uStars;
-uniform float uStreak;
-uniform float uStreakSpeed;
-uniform float uWarp;
-uniform float uCells;
-uniform float uCellLen;
-uniform float uFormN;
-uniform float uFormScale;
-uniform float uDensity;
-uniform float uCurl;
-uniform float uBurstRate;
-uniform float uBurstK;
-uniform float uWash;
-uniform float uWashDetail;
-uniform float uShoot;
-uniform float uGrain;
-uniform float uSeam;
 uniform vec3 uA[5];
 uniform vec3 uB[5];
+uniform float uRingN;
+uniform float uRingScale;
+uniform float uSat;
+uniform float uBright;
+uniform float uNebula;
+uniform float uNebOct;
+uniform float uStars;
+uniform float uStri;
+uniform float uGrain;
+uniform float uWarp;
+uniform float uWarpT;
+uniform vec3 uFwd;
+uniform float uPar;
 vec3 gP0; vec3 gP1; vec3 gP2; vec3 gP3; vec3 gP4;
-float hash(vec2 p) { p = fract(p * vec2(123.34, 456.21)); p += dot(p, p + 45.32); return fract(p.x * p.y); }
-vec2 hash2(vec2 p) { return vec2(hash(p), hash(p + 17.31)); }
-float noise(vec2 p) {
-  vec2 i = floor(p); vec2 f = fract(p); vec2 u = f * f * (3.0 - 2.0 * f);
-  return mix(mix(hash(i), hash(i + vec2(1.0, 0.0)), u.x), mix(hash(i + vec2(0.0, 1.0)), hash(i + vec2(1.0, 1.0)), u.x), u.y);
+float h13(vec3 p) { p = fract(p * 0.1031); p += dot(p, p.zyx + 31.32); return fract((p.x + p.y) * p.z); }
+float n3(vec3 p) {
+  vec3 i = floor(p); vec3 f = fract(p); f = f * f * (3.0 - 2.0 * f);
+  return mix(mix(mix(h13(i), h13(i + vec3(1.0, 0.0, 0.0)), f.x), mix(h13(i + vec3(0.0, 1.0, 0.0)), h13(i + vec3(1.0, 1.0, 0.0)), f.x), f.y),
+             mix(mix(h13(i + vec3(0.0, 0.0, 1.0)), h13(i + vec3(1.0, 0.0, 1.0)), f.x), mix(h13(i + vec3(0.0, 1.0, 1.0)), h13(i + vec3(1.0, 1.0, 1.0)), f.x), f.y), f.z);
 }
-mat2 rot(float a) { float c = cos(a); float s = sin(a); return mat2(c, -s, s, c); }
+float fbm3(vec3 p, float oct) {
+  float v = 0.0; float a = 0.5;
+  for (int i = 0; i < 6; i++) { if (float(i) >= oct) break; v += a * n3(p); p = p * 2.03 + vec3(5.1, 1.7, 9.3); a *= 0.5; }
+  return v;
+}
+vec3 rotY(vec3 d, float a) { float c = cos(a); float s = sin(a); return vec3(c * d.x + s * d.z, d.y, -s * d.x + c * d.z); }
 vec3 palette(float k, float m) {
   vec3 c = mix(mix(uA[0], uB[0], m), mix(uA[1], uB[1], m), smoothstep(0.0, 0.25, k));
   c = mix(c, mix(uA[2], uB[2], m), smoothstep(0.25, 0.5, k));
@@ -66,157 +70,170 @@ vec3 ramp(float k) {
   c = mix(c, gP3, smoothstep(0.5, 0.75, k));
   return mix(c, gP4, smoothstep(0.75, 1.0, k));
 }
-vec3 prism(float h) { return 0.5 + 0.5 * cos(6.28318 * (h + vec3(0.0, 0.33, 0.67))); }
-float starLayer(vec2 p, float scale, float t, float density) {
-  vec2 g = p * scale; vec2 id = floor(g); vec2 f = fract(g) - 0.5;
-  float h = hash(id);
-  if (h < 1.0 - density) return 0.0;
-  vec2 off = (vec2(hash(id + 3.1), hash(id + 7.7)) - 0.5) * 0.6;
-  float size = 0.02 + 0.04 * hash(id + 11.3);
-  return (1.0 - smoothstep(0.0, size, length(f - off))) * (0.6 + 0.4 * sin(t * (0.8 + 2.4 * hash(id + 5.0)) + h * 80.0));
+// cyclic cosmic gradient: teal, deep blue, violet, magenta, coral, amber
+vec3 cosmic(float k) {
+  float x = fract(k) * 6.0;
+  vec3 c0 = vec3(0.04, 0.66, 0.72); vec3 c1 = vec3(0.12, 0.26, 0.9); vec3 c2 = vec3(0.5, 0.22, 0.92);
+  vec3 c3 = vec3(0.95, 0.22, 0.62); vec3 c4 = vec3(1.0, 0.42, 0.32); vec3 c5 = vec3(1.0, 0.7, 0.26);
+  vec3 c = mix(c0, c1, smoothstep(0.0, 1.0, x));
+  c = mix(c, c2, smoothstep(1.0, 2.0, x)); c = mix(c, c3, smoothstep(2.0, 3.0, x));
+  c = mix(c, c4, smoothstep(3.0, 4.0, x)); c = mix(c, c5, smoothstep(4.0, 5.0, x));
+  return mix(c, c0, smoothstep(5.0, 6.0, x));
+}
+// saturated sky colour: the cosmic gradient biased toward the wing palette (re-saturated, the palette is tamed)
+vec3 skyCol(float k) {
+  vec3 w = ramp(fract(k * 0.5 + 0.5) * 0.8 + 0.2);
+  float lw = dot(w, vec3(0.299, 0.587, 0.114));
+  w = max(vec3(0.0), lw + (w - lw) * 2.6);
+  w /= max(0.08, max(w.r, max(w.g, w.b)));
+  vec3 c = mix(cosmic(k), w * 0.95, 0.3);
+  float l = dot(c, vec3(0.299, 0.587, 0.114));
+  return max(vec3(0.0), l + (c - l) * uSat);
 }
 
-// curling ring form: concentric bands of an ellipse that is twisted and warped so it bends into U / S shapes
-vec3 ringForm(vec2 p, float cx, float id, float span, float t) {
-  float sc = uFormScale * span * 0.15;
-  vec2 c = vec2(cx, span * (0.1 + 0.8 * hash(vec2(id, 3.3))));
-  vec2 d = p - c;
-  float ecc = 1.3 + 1.2 * hash(vec2(id, 7.7));
-  float r0 = sc * (0.5 + 1.0 * hash(vec2(id, 9.1)));
-  float th = sc * (0.35 + 0.7 * hash(vec2(id, 1.9)));
-  float rout = r0 + th * 4.2;
-  float bound = rout * ecc * 1.5 + sc;
-  if (dot(d, d) > bound * bound) return vec3(0.0);
-  float life = smoothstep(-0.25, 0.55, sin(t * 0.03 + hash(vec2(id, 2.7)) * 6.28318));
-  if (life <= 0.001) return vec3(0.0);
-  float tt = t * 0.025;
-  vec2 q = rot(hash(vec2(id, 5.5)) * 6.28318) * d;
-  q.x /= ecc;
+// one star layer on the sphere: jittered point per 3D cell, never thinner than ~a pixel (no shimmer)
+float stars(vec3 d, float K, float dens, float size, float px, float t) {
+  vec3 q = d * K; vec3 id = floor(q); vec3 f = q - id;
+  float h = h13(id);
+  if (h > dens) return 0.0;
+  vec3 c = 0.25 + 0.5 * vec3(h13(id + 3.1), h13(id + 7.7), h13(id + 1.3));
+  float r = max(size, px * K * 0.9);
+  float e = (size * size) / (r * r);
+  float dd = length(f - c);
+  float tw = 0.75 + 0.25 * sin(t * (0.6 + 2.0 * h13(id + 5.0)) + h * 60.0);
+  return exp(-dd * dd / (r * r) * 2.5) * e * tw * (0.4 + 0.6 * h13(id + 9.0));
+}
+
+// a planetary ring system seen at a grazing angle (refs 1-2). The virtual eye sits at the origin; the ring is centred
+// at C in a plane with normal N. Close to edge-on, the near side becomes a huge arc sweeping across the sky and the
+// far side folds into thin lines toward the plane's horizon.
+vec3 ring(vec3 d, vec3 C, vec3 N, float rIn, float rOut, float id, float hue, float t) {
+  float hgt = -dot(C, N);
+  if (hgt < 0.0) { N = -N; hgt = -hgt; }
+  vec3 Uc = C + N * hgt;
+  float D = length(Uc);
+  vec3 U = Uc / max(D, 1e-4);
+  float dn = dot(d, N);
+  if (dn > -1e-4) return vec3(0.0);
+  float tt = hgt / -dn;
+  vec3 V = cross(N, U);
+  vec3 P = d * tt;
+  vec2 q = vec2(dot(P, U) - D, dot(P, V));
+  // curl: a gentle in-plane warp bends the bands into long S curves; drifts very slowly
+  vec2 w = vec2(n3(vec3(q / rOut * 0.55, id + t * 0.004)), n3(vec3(q / rOut * 0.55 + 5.2, id - t * 0.004))) - 0.5;
+  q += w * rOut * 0.32;
   float r = length(q);
-  float curl = uCurl * (0.75 + 0.25 * sin(tt * 2.0 + id * 6.0));
-  float twist = curl * (2.4 * (noise(vec2(r / sc * 0.8, id * 3.1 + tt)) - 0.5) + 0.7 * sin(r / sc * 1.3 + id));
-  q = rot(twist) * q;
-  q += curl * 0.45 * sc * (vec2(noise(q / sc * 0.9 + id + tt), noise(q / sc * 0.9 + id + 7.0 - tt)) - 0.5) * 2.0;
-  r = length(q);
-  vec3 acc = vec3(0.0);
+  float u = (r - rIn) / (rOut - rIn);
+  float a = atan(q.y, q.x);
+  float fw = max(fwidth(u), 1e-4);
+  float inside = smoothstep(-fw, fw, u) * (1.0 - smoothstep(1.0 - fw, 1.0 + fw, u));
+  float outside = u < 0.0 ? -u : max(0.0, u - 1.0);
+  // radial density: broad bands with a few Cassini-like gaps, then fine striations (faded out by fwidth, no moire)
+  float dens = 0.3 + 0.7 * smoothstep(0.15, 0.6, n3(vec3(u * 6.0, id * 3.7, 0.5)));
+  dens *= 0.7 + 0.3 * n3(vec3(u * 21.0, id, 2.0));
+  float stri = 1.0; float f = 47.0;
   for (int i = 0; i < 3; i++) {
-    float fi = float(i);
-    float st = r0 + fi * th * 1.7;
-    float wd = th * (1.0 - 0.28 * fi);
-    float dd = (r - st) / wd;
-    float inside = smoothstep(0.0, 0.025, dd) * (1.0 - smoothstep(0.975, 1.0, dd));   // crisp edges
-    if (inside <= 0.0) continue;
-    float stri = 0.5 + 0.5 * sin(dd * 62.0 + noise(vec2(dd * 6.0, id + fi)) * 5.0);
-    stri = mix(1.0, 0.3 + 0.7 * stri * stri, 0.7);                                      // fine striations
-    float cd = (dd - 0.5) * 2.0;
-    float core = exp(-cd * cd * 2.5);
-    float k = 0.5 + 0.5 * sin(dd * 2.0 + id * 3.0 + fi * 1.7 + t * 0.02);
-    vec3 col = mix(ramp(k) * 1.8 + 0.04, prism(k * 0.7 + id * 0.13 + fi * 0.2), 0.4);
-    col = mix(col, vec3(1.0, 0.96, 0.9), core * core * 0.7);                            // white-hot core
-    col += col * smoothstep(0.7, 1.0, dd) * 0.45;
-    acc += col * inside * stri * (0.45 + 0.7 * core) * (1.0 - 0.18 * fi);
+    if (float(i) >= uStri) break;
+    float s = 0.5 + 0.5 * sin(u * f + 5.0 * n3(vec3(u * f * 0.09, id + float(i), 4.0)));
+    stri *= mix(1.0, 0.4 + 0.6 * s, clamp(1.4 - fw * f * 0.7, 0.0, 1.0));
+    f *= 2.7;
   }
-  return acc * life;
+  float core = exp(-pow((u - 0.16) / 0.12, 2.0)) + 0.5 * exp(-pow((u - 0.62) / 0.06, 2.0)) + 0.6 * exp(-pow((u - 0.985) / max(0.012, fw), 2.0));   // luminous cores + a thin bright outer rim
+  float sweep = 0.08 + 0.92 * smoothstep(-0.3, 0.9, cos(a - 3.14159 - (hue - 0.3) * 2.5));   // the near side sweeps: an arc, not a hoop
+  float far = 1.0 - smoothstep(4.0, 20.0, tt);
+  float k = hue + u * 0.45 + 0.05 * sin(a * 2.0 + id);
+  vec3 col = skyCol(k);
+  col = mix(col, col * 0.45 + vec3(0.96, 0.93, 0.9) * 0.75, clamp(core, 0.0, 1.0) * 0.5);
+  vec3 band = col * inside * dens * stri * (0.85 + 1.7 * core);
+  vec3 glow = skyCol(k + 0.1) * exp(-outside * 16.0) * (1.0 - inside) * 0.18;
+  return (band + glow) * sweep * far;
 }
 
-// bokeh / warp burst: soft colour clusters with a blurred particle spray from a hidden centre; blooms and fades
-vec3 burst(vec2 p, float cx, float id, float span, float t, float boost) {
-  vec2 c = vec2(cx, span * (0.2 + 0.6 * hash(vec2(id, 2.2))));
-  vec2 d = p - c;
-  float r = length(d);
-  if (r > 3.4) return vec3(0.0);
-  float life = fract(t * uBurstRate / 16.0 + hash(vec2(id, 4.4)));
-  float e = sin(3.14159 * life); e *= e;
-  e = (e + boost) * (1.0 + 1.4 * uWarp);
-  float th = atan(d.y, d.x);
-  vec3 acc = vec3(0.0);
-  for (int j = 0; j < 3; j++) {
-    float fj = float(j);
-    vec2 off = (hash2(vec2(id, fj + 10.0)) - 0.5) * 1.3;
-    float rad = 0.28 + 0.3 * hash(vec2(id, fj + 20.0));
-    float dj = length(d - off);
-    float disc = (1.0 - smoothstep(rad * 0.55, rad, dj)) * 0.5 + exp(-dj * dj / (rad * rad) * 1.5) * 0.6;
-    acc += mix(ramp(hash(vec2(id, fj + 30.0))) * 1.6, prism(hash(vec2(id, fj)) + t * 0.01), 0.5) * disc;
-  }
-  float rays = pow(noise(vec2(th * 9.0 + id * 13.0, life * 2.0)), 4.0) * 2.2 + pow(noise(vec2(th * 26.0 + id * 5.0, 1.0)), 6.0) * 2.0;
-  acc += rays * exp(-r * 0.9) * smoothstep(0.1, 0.5, r) * mix(ramp(0.7) * 1.6, prism(id), 0.5);
-  vec2 pp = vec2(th * 14.0, r * 7.0 - life * 6.0);
-  vec2 cell = floor(pp);
-  acc += step(0.93, hash(cell + id * 17.0)) * (1.0 - smoothstep(0.0, 0.35, length(fract(pp) - 0.5))) * exp(-r * 0.7) * vec3(1.0, 0.95, 0.85) * 1.5;
-  return acc * e * uBurstK * (1.0 - smoothstep(2.4, 3.4, r)) * 0.6;
+// painterly nebula: a broad river of colour with brush-stroke streaks along it (ref 6), watercolour edge pooling,
+// bleed and dust lanes, plus sparse faint clouds elsewhere. 3D noise on the direction: no seams, no poles.
+vec3 nebula(vec3 d, float t) {
+  vec3 axis = normalize(vec3(0.7, 0.28, 0.66));          // the river arcs overhead and down both headings' skies
+  vec3 p = d * 1.5;
+  float wo = clamp(uNebOct - 2.0, 1.0, 3.0);                                 // the governor thins these with uNebOct
+  vec3 wq = vec3(fbm3(p * 1.2 + vec3(0.0, 0.0, t * 0.006), wo), fbm3(p * 1.2 + vec3(4.1, 2.3, 1.7), wo), fbm3(p * 1.2 + vec3(8.2, 6.1, 3.3), wo)) - 0.5;
+  vec3 pw = p + wq * 1.1;
+  float n = fbm3(pw * 1.5, uNebOct);
+  float across = dot(d, axis);
+  vec3 sq = (d - axis * across) * 1.3 + axis * across * 6.0 + wq * 0.8;     // stretched along the river: strokes
+  float strokes = fbm3(sq * 1.7 + 3.0, uNebOct);
+  float lat = across + (n - 0.5) * 0.55;
+  float river = exp(-lat * lat * 9.0);
+  float edge = n * 0.55 + strokes * 0.6;
+  float body = smoothstep(0.3, 0.78, edge);
+  float mass = body * river + smoothstep(0.64, 0.9, n) * 0.3 * (1.0 - river);
+  float rim = (smoothstep(0.5, 0.55, edge) - smoothstep(0.55, 0.68, edge)) * river;   // pigment pooling at wash edges
+  float bleed = fbm3(pw * 7.0 + 11.0, max(1.0, uNebOct - 2.0));
+  float lane = smoothstep(0.6, 0.8, fbm3(pw * 2.1 + 21.0, wo));
+  float k = 0.82 - abs(lat) * 1.35 + (n3(pw * 1.1 + 3.0) - 0.5) * 0.35;      // amber core, magenta, violet, teal outward
+  float amt = mass * (0.55 + 0.7 * bleed) + rim * 0.6 * uGrain;
+  amt *= 1.0 - 0.35 * lane;
+  amt *= 0.85 + 0.3 * uGrain * n3(d * 260.0);                                 // pigment granulation
+  vec3 col = mix(skyCol(0.2 + 0.15 * n), skyCol(k), smoothstep(0.15, 0.7, amt));   // thin wash = blue/violet, dense = warm (never muddy brown)
+  vec3 deep = mix(vec3(0.008, 0.012, 0.04), vec3(0.03, 0.01, 0.05), n3(p * 2.0)) + skyCol(k) * river * 0.015;
+  return deep + col * amt * uNebula;
 }
 
-// painterly nebula wash: watercolour cloud with pooled-pigment rim
-vec3 wash(vec2 p, float cx, float id, float span, float t) {
-  vec2 c = vec2(cx, span * (0.25 + 0.5 * hash(vec2(id, 8.8))));
-  vec2 d = p - c;
-  float R = 3.4 * uFormScale;
-  float fall = 1.0 - smoothstep(0.3 * R, R, length(d * vec2(0.8, 1.0)));
-  if (fall <= 0.0) return vec3(0.0);
-  vec2 q = d * 0.5 + id * 9.1;
-  float n = noise(q + t * 0.01) * (uWashDetail > 0.5 ? 0.65 : 0.85) + (uWashDetail > 0.5 ? noise(q * 2.3 - t * 0.012) * 0.35 : 0.0);
-  float mass = smoothstep(0.35, 0.8, n) * fall;
-  float rim = (smoothstep(0.5, 0.58, n) - smoothstep(0.58, 0.75, n)) * fall;
-  float k = 0.2 + 0.7 * noise(q * 0.7 + 3.0);
-  vec3 col = mix(ramp(k) * 1.5, prism(k + id), 0.3);
-  return col * (mass * 0.5 + rim * 0.35) * uWash;
+// warp: radial streaks rushing out of the vanishing direction while walking (refs 3-5)
+vec3 warp(vec3 d, float px) {
+  float c = dot(d, uFwd);
+  if (c <= 0.02) return vec3(0.0);
+  vec3 side = normalize(cross(uFwd, vec3(0.0, 1.0, 0.0)));
+  vec3 up = cross(side, uFwd);
+  vec3 perp = d - uFwd * c;
+  float rho = length(perp) / c;                                  // screen-like radius from the vanishing point
+  float az = atan(dot(perp, up), dot(perp, side));
+  float lr = log(rho + 0.02);
+  float tt = uWarpT;                                              // signed: streaks rush out walking forward, in walking back
+  float s1 = n3(vec3(cos(az) * 30.0, sin(az) * 30.0, lr * 1.4 - tt * 2.2));
+  float s2 = n3(vec3(cos(az) * 90.0, sin(az) * 90.0, lr * 2.2 - tt * 3.1));
+  float s0 = n3(vec3(cos(az) * 5.0, sin(az) * 5.0, lr * 0.7 - tt * 1.4));     // soft colour sprays (bokeh blur)
+  float streak = pow(s1, 5.0) * 1.8 + pow(s2, 7.0) * 1.5 + smoothstep(0.45, 0.95, s0) * 0.55;
+  float hueN = n3(vec3(cos(az) * 2.2, sin(az) * 2.2, 0.3 + lr * 0.2));
+  vec3 col = skyCol(hueN * 1.6 + 0.1);
+  float ramp_r = smoothstep(0.03, 0.5, rho) * (1.0 - smoothstep(3.5, 8.0, rho));
+  vec3 centre = skyCol(0.15) * exp(-rho * 3.5) * 0.5;                // soft glow at the vanishing point
+  return (col * streak * ramp_r + centre) * uWarp;
 }
 
-// thin shooting-star streak crossing diagonally
-vec3 shooter(vec2 p, float id, float span, float t) {
-  if (hash(vec2(id, 6.1)) > uShoot) return vec3(0.0);
-  vec2 s0 = vec2(uCellLen * hash(vec2(id, 1.7)), span * (0.45 + 0.5 * hash(vec2(id, 2.9))));
-  float a = -0.35 - 0.5 * hash(vec2(id, 3.9));
-  vec2 dir = vec2(cos(a), sin(a));
-  float ph = fract(t * 0.07 + hash(vec2(id, 4.1)));
-  vec2 d = p - (s0 + dir * ph * 6.0);
-  float along = dot(d, dir);
-  float across = dot(d, vec2(-dir.y, dir.x));
-  float tail = along <= 0.0 ? smoothstep(-2.4, 0.0, along) : exp(-along * 25.0);
-  float env = sin(3.14159 * ph);
-  float head = exp(-dot(d, d) * 70.0);
-  return (exp(-across * across * 1400.0) * tail * 0.9 + head * 1.4) * env * mix(vec3(1.0, 0.96, 0.9), ramp(0.8), 0.4);
-}
-
-// u runs along the (looping) corridor, v across the surface (0..span); seed separates walls from ceiling
-vec3 wallColor(float u, float v, float span, float seed, float m, float t) {
+// direction -> colour. m = palette crossfade between the current and next wing.
+vec3 skyColor(vec3 dir, float m) {
   gP0 = mix(uA[0], uB[0], m); gP1 = mix(uA[1], uB[1], m); gP2 = mix(uA[2], uB[2], m); gP3 = mix(uA[3], uB[3], m); gP4 = mix(uA[4], uB[4], m);
-  float c = floor(u / uCellLen);
-  float x = u - c * uCellLen;
-  float stretch = 1.0 + uWarp * 1.6;
-  vec3 acc = vec3(0.0);
-  for (int di = -1; di <= 1; di++) {
-    float fd = float(di);
-    float idx = c + fd; idx -= uCells * floor(idx / uCells);          // wrap around the loop
-    float cid = hash(vec2(idx, seed * 7.0 + 1.0)) * 100.0 + seed * 50.0;
-    float xl = x - fd * uCellLen;                                      // position relative to that cell's start
-    for (int k = 0; k < 3; k++) {
-      if (float(k) >= uFormN) break;
-      float id = cid + float(k) * 3.17;
-      if (hash(vec2(id, 1.1)) < uDensity) {
-        float cx = uCellLen * hash(vec2(id, 6.6));
-        acc += ringForm(vec2(cx + (xl - cx) / stretch, v), cx, id, span, t);   // forms stretch toward the travel direction
-      }
-    }
-    if (uBurstK > 0.0) {
-      for (int k = 0; k < 2; k++) {
-        float id = cid + 40.0 + float(k) * 5.3;
-        if (hash(vec2(id, 1.3)) < 0.55) acc += burst(vec2(xl, v), uCellLen * hash(vec2(id, 6.1)), id, span, t, 0.0);
-      }
-      if (idx < 0.5) acc += burst(vec2(xl, v), 0.0, 999.0 + seed, span, t, 0.25 + 1.1 * uSeam);   // seam flourish
-    }
-    acc += wash(vec2(xl, v), uCellLen * hash(vec2(cid, 8.1)), cid + 60.0, span, t);
-    acc += shooter(vec2(xl, v), cid + 70.0, span, t);
+  vec3 d = normalize(dir);
+  float px = length(fwidth(d));
+  float t = uTime * uFlow;
+  vec3 col = nebula(rotY(d, 0.16 * sin(uPar + 1.0) - 0.08 * cos(2.0 * uPar)), t);
+  vec3 ds = rotY(d, 0.05 * sin(uPar));
+  float st = stars(ds, 70.0, uStars, 0.1, px, t) * 0.8 + stars(ds, 160.0, uStars * 1.3, 0.08, px, t * 1.3) * 0.55 + stars(ds + 0.37, 330.0, uStars * 1.6, 0.06, px, t * 0.7) * 0.4;
+  st += stars(ds, 16.0, uStars * 0.5, 0.05, px, t) * 1.6;               // a few brighter stars
+  col += st * 1.5 * mix(vec3(1.0, 0.95, 0.88), skyCol(h13(floor(ds * 70.0))), 0.3);
+  // one soft flare star with four long spikes
+  vec3 fs = normalize(vec3(-0.55, 0.42, -0.72));
+  vec3 ft = normalize(cross(fs, vec3(0.0, 1.0, 0.0))); vec3 fb = cross(ft, fs);
+  vec3 dr = rotY(d, 0.1 * sin(uPar + 2.0));
+  if (dot(dr, fs) > 0.9) {
+    vec2 fp = vec2(dot(dr, ft), dot(dr, fb)) / max(0.2, dot(dr, fs));
+    float fr = length(fp);
+    float spikes = exp(-abs(fp.x) * 900.0) * exp(-abs(fp.y) * 25.0) + exp(-abs(fp.y) * 900.0) * exp(-abs(fp.x) * 25.0);
+    col += vec3(1.0, 0.82, 0.55) * (exp(-fr * fr * 9000.0) * 2.5 + exp(-fr * 60.0) * 0.18 + spikes * 0.7);
   }
-  acc *= uStreak;
-  vec2 sp = vec2(x, v) + hash(vec2(c, seed)) * 50.0;
-  acc += (starLayer(sp, 2.0, t, uStars) + 0.5 * starLayer(sp + 9.0, 5.0, t * 1.3, uStars * 1.3)) * vec3(1.0, 0.95, 0.88) * 0.55;
-  acc *= 1.0 + (hash(vec2(x, v) * vec2(53.0, 61.0) + c) - 0.5) * 0.3 * uGrain;      // paper grain
-  return 1.0 - exp(-acc * 1.15);
+  // huge swept ring arcs (refs 1-2): each yaws a little with position along the loop
+  float S = uRingScale;
+  if (uRingN > 0.5) col += ring(rotY(d, 0.3 * sin(uPar + 0.4) + t * 0.0008), vec3(-1.391, 1.124, -2.409), vec3(0.599, 0.699, 0.391), 1.0 * S, 2.5 * S, 1.0, 0.02, t);
+  if (uRingN > 1.5) col += ring(rotY(d, 0.25 * sin(uPar + 2.5) - t * 0.0006), vec3(2.770, 1.600, -0.097), vec3(-0.669, 0.527, -0.524), 1.2 * S, 2.6 * S, 2.0, 0.24, t);
+  if (uRingN > 2.5) col += ring(rotY(d, 0.2 * sin(uPar + 4.4) + t * 0.0005), vec3(0.503, 0.776, 2.854), vec3(-0.869, 0.339, -0.359), 0.9 * S, 2.3 * S, 3.0, 0.7, t);
+  if (uWarp > 0.001) col += warp(d, px);
+  col *= uBright;
+  col *= 1.0 + (n3(d * 700.0) - 0.5) * 0.16 * uGrain;                    // paper grain
+  return 1.0 - exp(-col * 1.2);
 }
 `;
 
-// ---- walls + ceiling ------------------------------------------------------------------------------
+// ---- walls + ceiling: near-invisible glass in front of the deep sky -----------------------------------
 export const SURFACE_VERTEX = /* glsl */ `
 attribute float aS;
 attribute float aKind;
@@ -243,26 +260,30 @@ varying float vKind;
 varying float vView;
 uniform float uHalf;
 uniform float uHeight;
+uniform float uGlass;
+uniform float uPanel;
 uniform vec3 uFog;
 uniform vec2 uFogRange;
-${FORMS}
+${SKY}
+float line(float x, float w) { float f = max(fwidth(x), 1e-4); return 1.0 - smoothstep(w * f, (w + 1.2) * f, abs(x)); }
 void main() {
   float m = smoothstep(-uSoft, uSoft, (vS - uSB) * uDir);
-  float t = uTime * uFlow * uStreakSpeed;
-  vec3 col;
-  if (vKind > 0.5) {
-    col = wallColor(vS, vP.y + uHalf, uHalf * 2.0, 1.0, m, t) * 0.85;
-  } else {
-    col = wallColor(vS, vWorld.y, uHeight, 0.0, m, t);
-    col *= mix(0.65, 1.0, smoothstep(0.0, 0.7, vWorld.y));
-  }
-  col += palette(0.0, m) * 0.05;                              // faint palette tint in the dark gaps
-  col = mix(col, uFog, smoothstep(uFogRange.x, uFogRange.y, vView));
+  vec3 d = normalize(vWorld - cameraPosition);
+  vec3 col = skyColor(d, m) * 0.94;                           // glass absorbs a little
+  // glass: faint edge lines at the corners and panel joints, a faint sheen at grazing angles
+  vec3 n = normalize(cross(dFdx(vWorld), dFdy(vWorld)));
+  float fres = pow(1.0 - abs(dot(n, d)), 5.0);
+  float e;
+  if (vKind > 0.5) e = line(vP.y - uHalf, 0.6) + line(vP.y + uHalf, 0.6);
+  else e = line(vWorld.y, 0.8) + line(vWorld.y - uHeight, 0.6);
+  float pj = vS / uPanel; e += 0.45 * line(pj - floor(pj + 0.5), 0.3);
+  float near = 1.0 - smoothstep(uFogRange.x * 0.4, uFogRange.y, vView);
+  col += vec3(0.78, 0.84, 0.92) * (min(e, 1.0) * 0.16 * near + fres * 0.05) * uGlass;
   gl_FragColor = vec4(col, 1.0);
 }
 `;
 
-// ---- floor: black water with a procedural mirror -------------------------------------------------
+// ---- floor: black water with a procedural mirror (deep sky + the nearest paintings) -------------------------------------------------
 // The mesh is rotated -90deg about X, so local xy = (world x, -world z). aD is the lateral offset (+ right),
 // aRight the path's right vector, aS the centreline arclength.
 export const WATER_VERTEX = /* glsl */ `
@@ -327,7 +348,7 @@ uniform sampler2D uPT0;
 uniform sampler2D uPT1;
 uniform sampler2D uPT2;
 uniform sampler2D uPT3;
-${FORMS}
+${SKY}
 // surface slope in path coordinates (x = arclength, y = lateral). Wave numbers along the path are quantised so the
 // water repeats exactly over the loop (no seam). Movement (uAgit) adds choppier ripples that settle back.
 float qk(float k) { return max(1.0, floor(k * uPeriod / 6.28318 + 0.5)) * 6.28318 / uPeriod; }
@@ -346,7 +367,6 @@ vec2 slope(vec2 p0, float t) {
 }
 void main() {
   float m = smoothstep(-uSoft, uSoft, (vS - uSB) * uDir);
-  float tt = uTime * uFlow * uStreakSpeed;
   vec2 g = slope(vec2(vS, vD), uWaterT) * uRipple;
   // near-clean mirror at rest; walking stirs it (uAgit) and it settles back
   float k = 0.05 * (0.35 + 1.7 * uAgit);
@@ -363,10 +383,8 @@ void main() {
   float tc = uHeight / R.y;
   bool ceilHit = tc < tw;
   float tH = max(0.0, min(tw, tc));
-  float uHit = vS + rf * tH;
-  vec3 mirror;
-  if (ceilHit) mirror = wallColor(uHit, vD + rl * tH + uHalf, uHalf * 2.0, 1.0, m, tt) * 0.85;
-  else mirror = wallColor(uHit, R.y * tH, uHeight, 0.0, m, tt) * mix(0.65, 1.0, smoothstep(0.0, 0.7, R.y * tH));
+  // the mirror reflects the deep sky along the mirrored view direction (it is infinitely far, like the walls show it)
+  vec3 mirror = skyColor(R, m) * 0.55;                         // toned down: the floor stays obsidian
   vec3 hitW = vWorld + R * tH;
 ${mirrorPaintings}
   float fres = pow(1.0 - clamp(V.y, 0.0, 1.0), 2.0);
