@@ -82,3 +82,6 @@ html.cf-gallery-active, html.cf-gallery-active body { overflow: hidden; }
 @keyframes cf-lc-rise { from { opacity: 0; transform: translateY(14px) scale(.985); } to { opacity: 1; transform: none; } }
 @media (max-width: 820px) { .cf-lc { grid-template-columns: 1fr; } .cf-lc-art img { max-height: 46dvh; } }
 @media (prefers-reduced-motion: reduce) { .cf-lc-backdrop, .cf-lc { animation: none; } }
+
+.cf-fg-piecebtn { position: absolute; z-index: 3; padding: 11px 24px; transform: translateX(-50%); border: 1px solid rgba(231, 206, 150, .75); border-radius: 999px; background: rgba(14, 11, 9, .62); color: #f7ecd6; cursor: pointer; font: 400 11px/1 "Jost", system-ui, sans-serif; letter-spacing: .22em; text-transform: uppercase; animation: cf-lc-fade 300ms ease-out both; }
+.cf-fg-piecebtn:hover, .cf-fg-piecebtn:focus-visible { background: rgba(231, 206, 150, .92); color: #1a1510; outline: none; }

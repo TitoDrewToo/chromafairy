@@ -47,3 +47,10 @@ Two increments on branch `feat/flow-gallery`: (A) corridor + bends + flowing pal
 - **Reduced motion**: still starfield and streaks, calm still water, still paintings, no dust.
 - **Tuning** (`components/flow-gallery/tuning.ts`): `WATER_REFLECTION_INTENSITY` (0.42), `WATER_RIPPLE_STRENGTH` (1), `WATER_REFLECTION_RESOLUTION` (0.5), `PAINTING_FLOW_AMPLITUDE` (1), `STAR_DENSITY` (0.11), `NEBULA_INTENSITY` (0.62), `CHROMA_STREAK_INTENSITY` (0.5), `CHROMA_STREAK_SPEED` (1).
 - **Governor order**: drop planar reflection, then pixel ratio (floor 0.75), then starlight count; painting flow radius shrinks under low power.
+
+### v2 revision D (owner feedback)
+- **No automatic head-turns**: while walking the camera faces down the corridor and only follows the path's curve. `SCROLL_DIRECTION` (tuning.ts, default 1 = wheel down / swipe up walks deeper) can be flipped to -1.
+- **Piece interaction, three steps**: (1) hover shows "Look closer" by the painting (touch: first tap shows it); (2) click/second tap eases the camera in to frame the painting (the only head-turn), the painting goes still and a "View piece" button appears beneath it; scroll, swipe, arrow keys, Esc or clicking away returns to walking; (3) "View piece" opens the details overlay (View piece link, Inquire).
+- **Dimensional streaks**: luminous prismatic ribbons stream along walls and ceiling (over a dark base, faint nebula, few stars), drifting faster while walking. Paintings get a soft dark vignette behind the frame.
+- **Water**: stronger reflection, clearer ripples, slow current; walking agitates it (extra ripples, faster clock) and it settles back in ~2s. The fake reflection (phone/low power) picks up streak colours and painting glows.
+- New/changed tuning defaults: `WATER_REFLECTION_INTENSITY` 0.85, `WATER_REFLECTION_RESOLUTION` 0.65, `CHROMA_STREAK_INTENSITY` 0.9, `STAR_DENSITY` 0.04, `NEBULA_INTENSITY` 0.22, new `WATER_AGITATION` 1, new `SCROLL_DIRECTION` 1.

@@ -20,9 +20,12 @@ export default function FlowGallery({ works, toolbar, onFail }: Props) {
   const [view, setView] = useState({ wing: 0, focus: -1 });
   const [hover, setHover] = useState<{ index: number; x: number; y: number } | null>(null);
   const [openIndex, setOpenIndex] = useState<number | null>(null);
+  const [focusIndex, setFocusIndex] = useState(-1);
+  const [piece, setPiece] = useState<{ x: number; y: number } | null>(null);
   const viewRef = useRef(view);
   const openRef = useRef(openIndex);
-  useEffect(() => { viewRef.current = view; openRef.current = openIndex; controllerRef.current?.setInteractive(openIndex === null); controllerRef.current?.setViewing(openIndex ?? -1); });
+  const focusRef = useRef(focusIndex);
+  useEffect(() => { viewRef.current = view; openRef.current = openIndex; focusRef.current = focusIndex; controllerRef.current?.setInteractive(openIndex === null); controllerRef.current?.setViewing(openIndex ?? -1); });
 
   useEffect(() => { failRef.current = onFail; }, [onFail]);
 
@@ -42,7 +45,7 @@ export default function FlowGallery({ works, toolbar, onFail }: Props) {
           canvas, root, layout,
           mobile: window.innerWidth < 760 || window.matchMedia("(pointer: coarse)").matches,
           reducedMotion: window.matchMedia("(prefers-reduced-motion: reduce)").matches,
-          onState: (next) => setView(next), onHover: setHover, onOpen: (index) => setOpenIndex(index), onReady: () => setReady(true), onFail: fail,
+          onState: (next) => setView(next), onHover: setHover, onFocus: (index) => { setFocusIndex(index); if (index < 0) setPiece(null); }, onPiece: setPiece, onReady: () => setReady(true), onFail: fail,
         });
       } catch (error) { fail(error); }
     }).catch(fail);
@@ -52,6 +55,7 @@ export default function FlowGallery({ works, toolbar, onFail }: Props) {
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       if (event.altKey || event.ctrlKey || event.metaKey) return;
+      if (event.key === "Escape" && openRef.current === null && focusRef.current >= 0) { event.preventDefault(); controllerRef.current?.exitFocus(); return; }
       if (openRef.current !== null || (event.target as HTMLElement | null)?.closest("input, textarea, select, [role=dialog]")) return;
       const c = controllerRef.current; if (!c) return;
       const handled = event.key === "ArrowRight" || event.key === "ArrowDown" || event.key === "PageDown" ? (c.step(1), true)
@@ -75,7 +79,8 @@ export default function FlowGallery({ works, toolbar, onFail }: Props) {
         <Link className="cf-fg-back" href="/">← Back home</Link>
         {toolbar}
       </div>
-      {hover && openIndex === null && <div aria-hidden="true" className="cf-fg-pill" style={{ left: hover.x, top: hover.y }}>Look closer</div>}
+      {hover && openIndex === null && hover.index !== focusIndex && <div aria-hidden="true" className="cf-fg-pill" style={{ left: hover.x, top: hover.y }}>Look closer</div>}
+      {piece && focusIndex >= 0 && openIndex === null && <button className="cf-fg-piecebtn" onClick={() => setOpenIndex(focusIndex)} style={{ left: piece.x, top: piece.y }} type="button">View piece</button>}
       {!ready && <div className="cf-fg-loading" role="status">Opening the gallery…</div>}
       <button aria-label="Previous piece" className="cf-fg-arrow cf-fg-arrow-prev" onClick={() => controllerRef.current?.step(-1)} type="button">‹</button>
       <button aria-label="Next piece" className="cf-fg-arrow cf-fg-arrow-next" onClick={() => controllerRef.current?.step(1)} type="button">›</button>
@@ -86,7 +91,7 @@ export default function FlowGallery({ works, toolbar, onFail }: Props) {
           <span>You are walking through · <strong>{wing?.name}</strong></span>
           <button className="cf-fg-link" disabled={view.wing >= layout.wings.length - 1} onClick={() => goWing(view.wing + 1)} type="button">Next collection ›</button>
         </div>
-        <div className="cf-fg-hint">Scroll or drag to walk · click a painting to look closer</div>
+        <div className="cf-fg-hint">Scroll or drag to walk · hover a painting, click to move in</div>
       </div>
       {openIndex !== null && layout.hangings[openIndex] && <LookCloser onClose={() => setOpenIndex(null)} restoreFocus={() => rootRef.current?.focus()} work={layout.hangings[openIndex].work} />}
       <nav aria-label="All works (gallery list)" className="cf-sr-only">

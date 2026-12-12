@@ -17,15 +17,23 @@ float fbm(vec2 p) {
 
 
 const STREAK = /* glsl */ `
-// Soft prismatic ribbons (oil-on-water / aurora): hue from the wing palette plus a slow spectrum drift.
-vec3 chromaStreak(vec2 p, float t, vec3 pal) {
-  float n = noise(p * 0.35 + vec2(t * 0.04, 0.0));
-  float n2 = noise(p * 0.8 - vec2(0.0, t * 0.05) + 7.0);
-  float band = sin(p.y * 0.7 + n * 6.0 + t * 0.12 + n2 * 2.0);
-  float mask = smoothstep(0.35, 1.0, band * 0.5 + 0.5) * smoothstep(0.2, 0.8, n2);
-  float h = n * 0.8 + p.x * 0.02 + t * 0.015 + dot(pal, vec3(0.3, 0.5, 0.2));
-  vec3 prism = 0.5 + 0.5 * cos(6.28318 * (h + vec3(0.0, 0.33, 0.67)));
-  return mix(pal * 1.6 + 0.05, prism, 0.6) * mask;
+// Luminous prismatic ribbons / light-trails (oil-on-water, aurora, hyperspace). p.x runs along the flow;
+// phase drifts the ribbons along it. Hue comes from the wing palette plus a slow spectrum drift.
+vec3 ribbons(vec2 p, float phase, float t, vec3 pal) {
+  vec3 acc = vec3(0.0);
+  for (int i = 0; i < 3; i++) {
+    float fi = float(i);
+    vec2 q = vec2(p.x * (0.7 + fi * 0.35) - phase * (0.55 + fi * 0.25), p.y * (0.8 + fi * 0.45) + fi * 4.1);
+    float sway = noise(vec2(q.x * 0.5, fi * 7.0 + t * 0.03)) * 3.0 + noise(vec2(q.x * 1.6 + fi * 9.0, 3.0)) * 0.8;
+    float d = abs(fract((q.y + sway) * 0.5) - 0.5) * 2.0;
+    float core = exp(-d * d * (30.0 + fi * 22.0));
+    float glow = exp(-d * d * 6.0) * 0.25;
+    float mask = smoothstep(0.25, 0.85, noise(vec2(q.x * 0.3 + fi * 11.0, fi * 3.0 + t * 0.02)));
+    float h = fi * 0.27 + q.x * 0.035 + sway * 0.08 + t * 0.02 + dot(pal, vec3(0.3, 0.5, 0.2));
+    vec3 prism = 0.5 + 0.5 * cos(6.28318 * (h + vec3(0.0, 0.33, 0.67)));
+    acc += mix(pal * 1.5 + 0.05, prism, 0.65) * (core + glow) * mask;
+  }
+  return acc;
 }
 `;
 
@@ -64,6 +72,7 @@ uniform float uStars;
 uniform float uNebula;
 uniform float uStreak;
 uniform float uStreakSpeed;
+uniform float uPhase;
 uniform vec3 uA[5];
 uniform vec3 uB[5];
 uniform vec3 uFog;
@@ -97,13 +106,14 @@ void main() {
   float n = fbm(p + 2.0 * q + vec2(t * 0.008, t * 0.005));
   float k = smoothstep(0.2, 0.85, n * 0.75 + q.x * 0.4);
   float cloud = smoothstep(0.3, 0.9, n * 0.8 + q.y * 0.45);
-  vec3 col = c0 * 0.22 + ramp(k, c0, c1, c2, c3, c4) * cloud * uNebula;
+  vec3 col = c0 * 0.12 + ramp(k, c0, c1, c2, c3, c4) * cloud * uNebula;
 
-  col += chromaStreak(vP * 0.5 + vec2(vKind * 13.0, 0.0), uTime * uFlow * uStreakSpeed, c3) * uStreak * 0.38;
+  // main element: ribbons streaming along the corridor (u runs along the path)
+  col += ribbons(vec2(vP.x * 0.22, vP.y * 0.9 + vKind * 5.0), uPhase, t * uStreakSpeed, c3) * uStreak * 0.85;
 
   vec2 sp = vP + vec2(vKind * 31.0, 0.0);
   float st = starLayer(sp, 2.2, t, uStars) + 0.55 * starLayer(sp + 9.0, 5.4, t * 1.3, uStars * 1.3);
-  col += st * mix(vec3(1.0, 0.95, 0.85), c4 * 1.4, 0.35) * 0.9;
+  col += st * mix(vec3(1.0, 0.95, 0.85), c4 * 1.4, 0.35) * 0.6;
 
   float y = vWorld.y;
   float tone = 1.0;
@@ -153,56 +163,60 @@ uniform float uReflect;
 uniform float uWalk;
 uniform float uStreak;
 uniform float uStreakSpeed;
+uniform float uWaterT;
+uniform float uAgit;
+uniform float uAgitScale;
 uniform vec2 uViewer;
 uniform vec3 uTint;
 uniform vec3 uFog;
 uniform vec2 uFogRange;
 uniform vec3 uGlow[4];
 uniform vec3 uGlowCol[4];
-${/* fixed octave count for the fake sky */ ""}
 float hash(vec2 p) { p = fract(p * vec2(123.34, 456.21)); p += dot(p, p + 45.32); return fract(p.x * p.y); }
 float noise(vec2 p) {
   vec2 i = floor(p); vec2 f = fract(p); vec2 u = f * f * (3.0 - 2.0 * f);
   return mix(mix(hash(i), hash(i + vec2(1.0, 0.0)), u.x), mix(hash(i + vec2(0.0, 1.0)), hash(i + vec2(1.0, 1.0)), u.x), u.y);
 }
 ${STREAK}
-// surface slope: a few slow crossing swells, finer ripples, and rings spreading from the viewer
-vec2 slope(vec2 p, float t) {
+// surface slope: slow swells on a gently warped surface, finer ripples, and rings spreading from the viewer;
+// movement (uAgit) adds choppier ripples that settle back after a moment
+vec2 slope(vec2 p0, float t) {
+  vec2 p = p0 + 0.3 * vec2(noise(p0 * 0.6 + t * 0.07), noise(p0 * 0.6 + 5.0 - t * 0.06)) + vec2(t * 0.05, t * 0.02); // slow current
   vec2 g = vec2(0.0);
   vec2 k1 = vec2(1.7, 0.9) * 1.1; g += k1 * 0.45 * cos(dot(k1, p) + t * 0.55);
   vec2 k2 = vec2(-0.8, 1.9) * 1.2; g += k2 * 0.38 * cos(dot(k2, p) - t * 0.45 + 1.3);
   vec2 k3 = vec2(3.1, -2.2); g += k3 * 0.2 * cos(dot(k3, p) + t * 0.9 + 2.1);
   vec2 k4 = vec2(-4.3, -3.4); g += k4 * 0.12 * cos(dot(k4, p) - t * 0.8 + 4.2);
-  vec2 d = p - uViewer; float r = length(d) + 0.001;
-  g += (d / r) * (cos(r * 7.5 - t * 2.4) * 0.9 + cos(r * 4.0 - t * 1.6) * 0.5) * exp(-r * 0.5) * uWalk * 1.4;
+  vec2 k5 = vec2(5.6, 2.9); g += k5 * 0.1 * uAgit * uAgitScale * cos(dot(k5, p) + t * 2.1);
+  vec2 k6 = vec2(-2.4, 6.1); g += k6 * 0.09 * uAgit * uAgitScale * cos(dot(k6, p) - t * 1.9 + 0.7);
+  vec2 d = p0 - uViewer; float r = length(d) + 0.001;
+  g += (d / r) * (cos(r * 7.5 - t * 2.4) * 0.9 + cos(r * 4.0 - t * 1.6) * 0.5) * exp(-r * 0.5) * (uWalk + 0.5 * uAgit) * uAgitScale * 1.5;
   return g * 0.5;
 }
 void main() {
-  float t = uTime * uFlow;
+  float t = uWaterT;
   vec2 g = slope(vW, t) * uRipple;
   vec3 V = normalize(cameraPosition - vWorld);
-  float fres = pow(1.0 - clamp(V.y, 0.0, 1.0), 2.2);
-  float refl = uReflect * (0.3 + 0.7 * fres);
-  vec3 base = uTint * 0.2;
-  vec3 col = base;
+  float fres = pow(1.0 - clamp(V.y, 0.0, 1.0), 2.0);
+  float refl = uReflect * (0.35 + 0.65 * fres);
+  vec3 col = uTint * 0.12;
   ${planar ? `
-  vec2 uvR = vProj.xy / vProj.w + g * 0.035;
-  vec2 o = g * 0.012;
-  vec3 r = texture2D(tDiffuse, uvR).rgb * 0.5 + texture2D(tDiffuse, uvR + o).rgb * 0.25 + texture2D(tDiffuse, uvR - o).rgb * 0.25;
-  col += r * 0.85 * refl;
-  col += chromaStreak(vW + g * 1.5, t * uStreakSpeed, uTint * 1.3) * uStreak * 0.16;
+  vec2 uvR = vProj.xy / vProj.w + g * 0.03;
+  vec2 o = g * 0.006;
+  vec3 r = texture2D(tDiffuse, uvR).rgb * 0.6 + texture2D(tDiffuse, uvR + o).rgb * 0.2 + texture2D(tDiffuse, uvR - o).rgb * 0.2;
+  col += r * 1.15 * refl;
+  col += ribbons(vec2(vW.x * 0.3, vW.y * 0.6) + g * 1.2, t * 0.35, t * uStreakSpeed, uTint * 1.3) * uStreak * 0.3;
   ` : `
   float sky = smoothstep(0.25, 0.8, noise(vW * 0.35 + g * 1.5 + t * 0.03));
-  vec3 r = mix(uTint * 0.5, uTint * 1.5, sky);
+  vec3 r = mix(uTint * 0.6, uTint * 1.7, sky);
+  r += ribbons(vec2(vW.x * 0.3, vW.y * 0.6) + g * 1.6, t * 0.35, t * uStreakSpeed, uTint * 1.3) * uStreak * 1.5;
   for (int i = 0; i < 4; i++) {
     vec2 dd = vW - uGlow[i].xy;
-    r += uGlowCol[i] * exp(-dot(dd, dd) / 2.4) * uGlow[i].z * (1.0 + 0.5 * length(g));
+    r += uGlowCol[i] * exp(-dot(dd, dd) / 3.4) * uGlow[i].z * 1.5 * (1.0 + 0.6 * length(g));
   }
-  r += chromaStreak(vW * 0.6 + g * 2.0, t * uStreakSpeed, uTint * 1.3) * uStreak * 0.9;
-  col += r * 0.6 * refl;
-  col += chromaStreak(vW + g * 1.5, t * uStreakSpeed, uTint * 1.3) * uStreak * 0.16;
+  col += r * 0.85 * refl;
   `}
-  col += vec3(1.0, 0.92, 0.78) * smoothstep(0.12, 0.45, length(g)) * 0.05 * (0.4 + fres); // glints on ripple crests
+  col += vec3(1.0, 0.92, 0.78) * smoothstep(0.12, 0.45, length(g)) * 0.06 * (0.4 + fres); // glints on ripple crests
   float f = smoothstep(uFogRange.x, uFogRange.y, vView);
   col = mix(col, uFog, f);
   gl_FragColor = vec4(col, 1.0);

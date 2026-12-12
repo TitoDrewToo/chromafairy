@@ -6,7 +6,7 @@ import { getArtworkTransformUrl } from "../../lib/catalogue";
 import { blendPalettes, DEFAULT_PALETTE, extractSwatches, type RGB, type Swatch } from "../../lib/flow-gallery/palette";
 import { CORRIDOR, type Hanging, type Layout } from "../../lib/flow-gallery/layout";
 import { DUST_FRAGMENT, DUST_VERTEX, PAINTING_FRAGMENT, PAINTING_VERTEX, SURFACE_FRAGMENT, SURFACE_VERTEX, WATER_FRAGMENT, WATER_VERTEX } from "./shaders";
-import { CHROMA_STREAK_INTENSITY, CHROMA_STREAK_SPEED, NEBULA_INTENSITY, PAINTING_FLOW_AMPLITUDE, STAR_DENSITY, WATER_REFLECTION_INTENSITY, WATER_REFLECTION_RESOLUTION, WATER_RIPPLE_STRENGTH } from "./tuning";
+import { CHROMA_STREAK_INTENSITY, CHROMA_STREAK_SPEED, NEBULA_INTENSITY, PAINTING_FLOW_AMPLITUDE, SCROLL_DIRECTION, STAR_DENSITY, WATER_AGITATION, WATER_REFLECTION_INTENSITY, WATER_REFLECTION_RESOLUTION, WATER_RIPPLE_STRENGTH } from "./tuning";
 
 export type EngineState = { wing: number; focus: number };
 
@@ -18,7 +18,8 @@ export type EngineOptions = {
   reducedMotion: boolean;
   onState: (state: EngineState) => void;
   onHover: (hover: { index: number; x: number; y: number } | null) => void;
-  onOpen: (index: number) => void;
+  onFocus: (index: number) => void; // painting the camera has moved in on (-1 = walking)
+  onPiece: (pos: { x: number; y: number } | null) => void; // screen anchor for the "View piece" button
   onReady: () => void;
   onFail: (error: unknown) => void;
 };
@@ -32,6 +33,8 @@ export type FlowGalleryController = {
   setInteractive: (on: boolean) => void;
   /** Index of the painting shown in the Look closer overlay (-1 for none); that wall painting eases to still. */
   setViewing: (index: number) => void;
+  /** Leave the framed painting and return to the corridor. */
+  exitFocus: () => void;
 };
 
 const FOG_HEX = 0x0b0a0c;
@@ -47,6 +50,7 @@ type Painting = {
   frame: THREE.Mesh;
   art: THREE.Mesh;
   halo: THREE.Mesh;
+  shade: THREE.Mesh;
   material: THREE.ShaderMaterial;
   amp: number;
   glow: THREE.Vector3;
@@ -158,7 +162,7 @@ function loadImage(url: string) {
 }
 
 export function createFlowGallery(options: EngineOptions): FlowGalleryController {
-  const { canvas, root, layout, mobile, reducedMotion, onState, onHover, onOpen, onReady, onFail } = options;
+  const { canvas, root, layout, mobile, reducedMotion, onState, onHover, onFocus, onPiece, onReady, onFail } = options;
   const hw = CORRIDOR.halfWidth;
   const disposables: Array<{ dispose: () => void }> = [];
   const cleanups: Array<() => void> = [];
@@ -187,6 +191,9 @@ export function createFlowGallery(options: EngineOptions): FlowGalleryController
   const fogColor = new THREE.Vector3(((FOG_HEX >> 16) & 255) / 255, ((FOG_HEX >> 8) & 255) / 255, (FOG_HEX & 255) / 255);
   const fogRange = new THREE.Vector2(7, 30);
   const flowU = { value: reducedMotion ? 0 : 1 };
+  const phaseU = { value: 0 }; // streak stream phase (advances faster while walking)
+  const waterTimeU = { value: 0 }; // water clock (advances faster while agitated)
+  const agitU = { value: 0 };
   const oct = mobile ? 3 : 4;
 
   // ---- walls + ceiling: living cosmos --------------------------------------------------------
@@ -195,7 +202,7 @@ export function createFlowGallery(options: EngineOptions): FlowGalleryController
     vertexShader: SURFACE_VERTEX, fragmentShader: SURFACE_FRAGMENT, side: THREE.DoubleSide, defines: { OCT: oct },
     uniforms: {
       uTime: timeU, uFlow: flowU, uHeight: { value: CORRIDOR.height },
-      uSB: { value: 0 }, uDir: { value: 1 }, uSoft: { value: 3.4 }, uStars: { value: STAR_DENSITY }, uNebula: { value: NEBULA_INTENSITY }, uStreak: { value: CHROMA_STREAK_INTENSITY }, uStreakSpeed: { value: CHROMA_STREAK_SPEED },
+      uSB: { value: 0 }, uDir: { value: 1 }, uSoft: { value: 3.4 }, uStars: { value: STAR_DENSITY }, uNebula: { value: NEBULA_INTENSITY }, uPhase: phaseU, uStreak: { value: CHROMA_STREAK_INTENSITY }, uStreakSpeed: { value: CHROMA_STREAK_SPEED },
       uA: { value: shown[0] }, uB: { value: shown[Math.min(1, shown.length - 1)] }, uFog: { value: fogColor }, uFogRange: { value: fogRange },
     },
   });
@@ -204,7 +211,7 @@ export function createFlowGallery(options: EngineOptions): FlowGalleryController
 
   // ---- floor: water (planar reflection on desktop, cheap fake otherwise) ---------------------
   const waterUniforms = () => ({
-    uTime: timeU, uFlow: flowU, uRipple: { value: WATER_RIPPLE_STRENGTH }, uReflect: { value: WATER_REFLECTION_INTENSITY }, uWalk: { value: 0 }, uStreak: { value: CHROMA_STREAK_INTENSITY }, uStreakSpeed: { value: CHROMA_STREAK_SPEED },
+    uTime: timeU, uFlow: flowU, uRipple: { value: WATER_RIPPLE_STRENGTH }, uReflect: { value: WATER_REFLECTION_INTENSITY }, uWalk: { value: 0 }, uWaterT: waterTimeU, uAgit: agitU, uAgitScale: { value: WATER_AGITATION }, uStreak: { value: CHROMA_STREAK_INTENSITY }, uStreakSpeed: { value: CHROMA_STREAK_SPEED },
     uViewer: { value: new THREE.Vector2() }, uTint: { value: new THREE.Vector3(0.2, 0.3, 0.3) }, uFog: { value: fogColor }, uFogRange: { value: fogRange },
     uGlow: { value: Array.from({ length: 4 }, () => new THREE.Vector3()) }, uGlowCol: { value: Array.from({ length: 4 }, () => new THREE.Vector3(1, 0.85, 0.6)) },
   });
@@ -226,11 +233,12 @@ export function createFlowGallery(options: EngineOptions): FlowGalleryController
   }
   // Swap uniform objects that Reflector cloned for ones shared with the rest of the scene.
   const waterMats = () => (reflector && reflector.visible ? [reflector.material as THREE.ShaderMaterial] : []).concat(fakeFloorMaterial);
-  if (reflector) { const um = (reflector.material as THREE.ShaderMaterial).uniforms; um.uTime = timeU; um.uFlow = flowU; um.uFog = { value: fogColor }; um.uFogRange = { value: fogRange }; }
+  if (reflector) { const um = (reflector.material as THREE.ShaderMaterial).uniforms; um.uTime = timeU; um.uFlow = flowU; um.uWaterT = waterTimeU; um.uAgit = agitU; um.uFog = { value: fogColor }; um.uFogRange = { value: fogRange }; }
 
   // ---- paintings ---------------------------------------------------------------------------
   const planeGeo = new THREE.PlaneGeometry(1, 1); const boxGeo = new THREE.BoxGeometry(1, 1, 1); disposables.push(planeGeo, boxGeo);
   const haloTexture = makeHaloTexture(); disposables.push(haloTexture);
+  const shadeTexture = (() => { const c = document.createElement("canvas"); c.width = c.height = 128; const ctx = c.getContext("2d"); if (ctx) { const g = ctx.createRadialGradient(64, 64, 0, 64, 64, 64); g.addColorStop(0, "rgba(5,4,6,0.82)"); g.addColorStop(0.55, "rgba(5,4,6,0.55)"); g.addColorStop(1, "rgba(5,4,6,0)"); ctx.fillStyle = g; ctx.fillRect(0, 0, 128, 128); } return new THREE.CanvasTexture(c); })(); disposables.push(shadeTexture);
   const frameMaterial = new THREE.MeshBasicMaterial({ color: 0x2b2118 }); disposables.push(frameMaterial);
   const paintingBase = new THREE.Vector3(0x3a / 255, 0x34 / 255, 0x2c / 255);
   const paintings: Painting[] = layout.hangings.map((hang) => {
@@ -245,18 +253,20 @@ export function createFlowGallery(options: EngineOptions): FlowGalleryController
     const wall = (inset: number) => layout.wallPoint(hang.s, hang.side, inset);
     const place = (mesh: THREE.Mesh, inset: number) => { const p = wall(inset); mesh.position.set(p.x, HANG_Y, p.z); mesh.rotation.y = Math.atan2(p.nx, p.nz); };
     place(art, 0.074); place(frame, 0.036); place(halo, 0.012);
-    scene.add(halo, frame, art);
+    const shadeMaterial = new THREE.MeshBasicMaterial({ map: shadeTexture, transparent: true, depthWrite: false, fog: false }); disposables.push(shadeMaterial);
+    const shade = new THREE.Mesh(planeGeo, shadeMaterial); place(shade, 0.006); shade.renderOrder = 1; halo.renderOrder = 2;
+    scene.add(shade, halo, frame, art);
     const w = hang.work;
     const aspect = w.width && w.height ? clamp(w.width / w.height, 0.4, 2.6) : 0.8;
     const cm = lengthInCm(w);
-    const painting: Painting = { hang, aspect, baseHeight: cm ? clamp(0.88 + cm / 400, 0.9, 1.1) * 1.45 : 1.45, frame, art, halo, material, texture: null, amp: 0, glow: new THREE.Vector3(1, 0.85, 0.6), state: "idle", fade: 0, hover: 0, hasImage: Boolean(w.images[0]?.storage_path) };
+    const painting: Painting = { hang, aspect, baseHeight: cm ? clamp(0.88 + cm / 400, 0.9, 1.1) * 1.45 : 1.45, frame, art, halo, material, texture: null, amp: 0, glow: new THREE.Vector3(1, 0.85, 0.6), shade, state: "idle", fade: 0, hover: 0, hasImage: Boolean(w.images[0]?.storage_path) };
     fit(painting);
     if (!painting.hasImage) painting.state = "failed";
     return painting;
   });
   function fit(p: Painting) {
     let h = p.baseHeight; let w = h * p.aspect; if (w > 2.1) { w = 2.1; h = w / p.aspect; }
-    p.art.scale.set(w, h, 1); p.frame.scale.set(w + 0.12, h + 0.12, 0.07); p.halo.scale.set(w * 2.1 + 0.9, h * 2.1 + 0.9, 1);
+    p.art.scale.set(w, h, 1); p.frame.scale.set(w + 0.12, h + 0.12, 0.07); p.halo.scale.set(w * 2.1 + 0.9, h * 2.1 + 0.9, 1); p.shade.scale.set(w * 2.3 + 1.2, h * 2.3 + 1.2, 1);
   }
 
   // ---- hanging signs -----------------------------------------------------------------------
@@ -351,6 +361,7 @@ export function createFlowGallery(options: EngineOptions): FlowGalleryController
   const lookCur = new THREE.Vector3(); let lookInit = false;
   const stops = layout.hangings.map((h) => h.s);
   const step = (dir: 1 | -1) => {
+    leaveFocus();
     if (dir > 0) { const next = stops.find((s) => s > sTarget + 0.35); sTarget = next ?? layout.length - 1.5; }
     else { const before = [...stops].reverse().find((s) => s < sTarget - 0.35); sTarget = before ?? 0; }
   };
@@ -360,7 +371,8 @@ export function createFlowGallery(options: EngineOptions): FlowGalleryController
     event.preventDefault();
     const unit = event.deltaMode === 1 ? 24 : event.deltaMode === 2 ? 400 : 1;
     const delta = clamp((Math.abs(event.deltaY) > Math.abs(event.deltaX) ? event.deltaY : event.deltaX) * unit, -160, 160);
-    nudge(delta * 0.011);
+    if (focusIndex >= 0) leaveFocus();
+    nudge(delta * 0.011 * SCROLL_DIRECTION);
   };
 
   const arts = paintings.map((p) => p.art);
@@ -374,6 +386,18 @@ export function createFlowGallery(options: EngineOptions): FlowGalleryController
     return hit ? arts.indexOf(hit.object as THREE.Mesh) : -1;
   };
 
+  let focusIndex = -1; let focusBlend = 0; let pieceClock = 0;
+  const focusPos = new THREE.Vector3(); const focusLook = new THREE.Vector3();
+  const enterFocus = (index: number) => {
+    const p = paintings[index]; const h = p.hang; const aw = p.art.scale.x; const ah = p.art.scale.y;
+    const tanV = Math.tan((camera.fov * Math.PI) / 360);
+    const dist = clamp(Math.max(ah / 2 / tanV, aw / 2 / (tanV * camera.aspect)) * 1.35, 1.4, CORRIDOR.halfWidth * 2 - 0.5);
+    const cp = layout.wallPoint(h.s, h.side, dist);
+    focusPos.set(cp.x, HANG_Y, cp.z);
+    const wp = layout.wallPoint(h.s, h.side, 0.07); focusLook.set(wp.x, HANG_Y, wp.z);
+    focusIndex = index; setHover(-1, 0, 0); onFocus(index);
+  };
+  const leaveFocus = () => { if (focusIndex < 0) return; focusIndex = -1; onFocus(-1); onPiece(null); };
   let drag: { id: number; sx: number; sy: number; x: number; y: number; t: number; v: number; moved: boolean } | null = null;
   let hoverIndex = -1; let hoverX = 0; let hoverY = 0; let lastPick = 0;
   const mouse = { x: 0, y: 0, on: false };
@@ -399,8 +423,8 @@ export function createFlowGallery(options: EngineOptions): FlowGalleryController
     if (!drag || drag.id !== event.pointerId) return;
     const dx = event.clientX - drag.x; const dy = event.clientY - drag.y; drag.x = event.clientX; drag.y = event.clientY;
     if (!drag.moved && Math.hypot(event.clientX - drag.sx, event.clientY - drag.sy) < 7) return;
-    if (!drag.moved) { drag.moved = true; setHover(-1, 0, 0); }
-    const now = performance.now(); const ds = -(Math.abs(dy) > Math.abs(dx) ? dy : dx) * 0.016;
+    if (!drag.moved) { drag.moved = true; setHover(-1, 0, 0); if (focusIndex >= 0) leaveFocus(); }
+    const now = performance.now(); const ds = -(Math.abs(dy) > Math.abs(dx) ? dy : dx) * 0.016 * SCROLL_DIRECTION;
     drag.v = drag.v * 0.6 + (ds / Math.max(0.008, (now - drag.t) / 1000)) * 0.4; drag.t = now;
     nudge(ds);
   };
@@ -408,7 +432,13 @@ export function createFlowGallery(options: EngineOptions): FlowGalleryController
     if (!drag || drag.id !== event.pointerId) return;
     const finished = drag; drag = null;
     if (!interactive) return;
-    if (!finished.moved) { const index = pick(event.clientX, event.clientY); if (index >= 0) onOpen(index); return; }
+    if (!finished.moved) {
+      const index = pick(event.clientX, event.clientY);
+      if (index < 0) { if (focusIndex >= 0) leaveFocus(); setHover(-1, 0, 0); return; }
+      // touch: first tap shows "Look closer" near the piece, second tap moves in. Mouse: hover already showed it.
+      if (event.pointerType !== "mouse" && hoverIndex !== index && focusIndex !== index) { setHover(index, event.clientX, event.clientY); return; }
+      enterFocus(index); return;
+    }
     if (!reducedMotion && Math.abs(finished.v) > 0.6 && performance.now() - finished.t < 90) nudge(clamp(finished.v * 0.38, -6, 6)); // swipe inertia
   };
   const onLeave = () => { mouse.on = false; setHover(-1, 0, 0); };
@@ -461,7 +491,7 @@ export function createFlowGallery(options: EngineOptions): FlowGalleryController
     paintings.forEach((p, i) => {
       p.hover += ((i === hoverIndex ? 1 : 0) - p.hover) * (1 - Math.exp(-dt * 7));
       const dist = Math.abs(sCur - p.hang.s);
-      const wantAmp = reducedMotion || i === viewing || dist > (lowPower ? 7 : 15) ? 0 : PAINTING_FLOW_AMPLITUDE;
+      const wantAmp = reducedMotion || i === viewing || i === focusIndex || dist > (lowPower ? 7 : 15) ? 0 : PAINTING_FLOW_AMPLITUDE;
       p.amp += (wantAmp - p.amp) * (1 - Math.exp(-dt * 2.6));
       if (p.state === "loaded" && p.fade < 1) p.fade = Math.min(1, p.fade + dt * 1.4);
       const pu = p.material.uniforms; pu.uFade.value = p.fade; pu.uBright.value = 1 + 0.07 * p.hover; pu.uAmp.value = p.amp < 0.003 ? 0 : p.amp;
@@ -474,6 +504,10 @@ export function createFlowGallery(options: EngineOptions): FlowGalleryController
     const mCam = smoothstep(-3.4, 3.4, (sCur - boundary) * dir);
     waterTint.set(0, 0, 0).addScaledVector(shown[wing][1], 1 - mCam).addScaledVector(shown[nb][1], mCam).multiplyScalar(0.8);
     const speed = clamp(Math.abs(sCur - prevS) / Math.max(dt, 0.001) / 2.4, 0, 1); walk += (speed - walk) * (1 - Math.exp(-dt * 3)); prevS = sCur;
+    // streak stream and water clocks; agitation rises quickly with movement and settles over ~2s
+    const rise = walk > agitU.value ? 6 : 0.9;
+    agitU.value += (walk - agitU.value) * (1 - Math.exp(-dt * rise));
+    if (!reducedMotion) { phaseU.value += dt * (0.25 + 1.4 * walk) * CHROMA_STREAK_SPEED; waterTimeU.value += dt * (1 + 1.6 * agitU.value * WATER_AGITATION); }
     const near4 = nearestFour();
     waterMats().forEach((mat) => {
       const wu = mat.uniforms; wu.uWalk.value = reducedMotion ? 0 : walk; (wu.uViewer.value as THREE.Vector2).set(camera.position.x, -camera.position.z); (wu.uTint.value as THREE.Vector3).copy(waterTint);
@@ -498,22 +532,27 @@ export function createFlowGallery(options: EngineOptions): FlowGalleryController
       }
     }
 
-    // camera: follow the path, turn toward the painting being passed
+    // camera: faces down the corridor and only follows the path's curve. The one exception is the
+    // painting the visitor clicked: then it eases in to frame it, and eases back out when they walk on.
     const p0 = layout.pointAt(sCur); const p1 = layout.pointAt(sCur + 3.4);
     ahead.set(p1.x, CORRIDOR.eye, p1.z);
-    let weight = 0;
-    if (near.index >= 0) {
-      const h = layout.hangings[near.index]; const wp = layout.wallPoint(h.s, h.side, 0);
-      weight = 1 - smoothstep(0.5, 2.8, near.dist);
-      paintPos.set(wp.x, HANG_Y, wp.z);
-      ahead.lerp(paintPos, weight * 0.88);
-      const rx = Math.cos(p0.h); const rz = Math.sin(p0.h);
-      camPos.set(p0.x - h.side * rx * weight * 0.38, CORRIDOR.eye, p0.z - h.side * rz * weight * 0.38);
-    } else camPos.set(p0.x, CORRIDOR.eye, p0.z);
+    camPos.set(p0.x, CORRIDOR.eye, p0.z);
+    focusBlend += ((focusIndex >= 0 ? 1 : 0) - focusBlend) * (1 - Math.exp(-dt * (reducedMotion ? 20 : 3.2)));
+    if (focusBlend > 0.002) {
+      const e = focusBlend * focusBlend * (3 - 2 * focusBlend);
+      camPos.lerp(focusPos, e);
+      if (focusIndex >= 0) ahead.lerp(focusLook, e); else ahead.lerp(focusLook, e);
+    }
     camera.position.copy(camPos);
-    if (mouse.on && !reducedMotion && interactive) { const rx = Math.cos(p0.h); const rz = Math.sin(p0.h); ahead.x += rx * mouse.x * 0.55; ahead.z += rz * mouse.x * 0.55; ahead.y -= mouse.y * 0.2; }
     if (!lookInit) { lookCur.copy(ahead); lookInit = true; } else lookCur.lerp(ahead, 1 - Math.exp(-dt * (reducedMotion ? 20 : 6)));
     camera.lookAt(lookCur);
+    // "View piece" anchor: just below the framed painting once the camera has arrived
+    pieceClock += dt;
+    if (focusIndex >= 0 && focusBlend > 0.9 && pieceClock > 0.05) {
+      pieceClock = 0; const pp = paintings[focusIndex]; const wp = layout.wallPoint(pp.hang.s, pp.hang.side, 0.07);
+      const v = new THREE.Vector3(wp.x, HANG_Y - pp.art.scale.y / 2 - 0.12, wp.z).project(camera);
+      onPiece({ x: ((v.x + 1) / 2) * root.clientWidth, y: ((1 - v.y) / 2) * root.clientHeight });
+    }
     renderer.render(scene, camera);
     if (!reported) { reported = true; onReady(); }
   };
@@ -526,6 +565,7 @@ export function createFlowGallery(options: EngineOptions): FlowGalleryController
     goToStart: () => { sTarget = 0; },
     goToEnd: () => { sTarget = layout.length - 1.5; },
     setViewing: (index) => { viewing = index; },
+    exitFocus: leaveFocus,
     setInteractive: (on) => { interactive = on; if (!on) { drag = null; setHover(-1, 0, 0); } },
     dispose: () => {
       disposed = true; cancelAnimationFrame(raf); cleanups.splice(0).forEach((c) => c());
