@@ -1,12 +1,11 @@
 // Flow Gallery engine: a three.js corridor with bends, palette-driven flowing surfaces and
 // static framed paintings. Framework-free; the React wrapper (flow-gallery.tsx) owns the UI.
 import * as THREE from "three";
-import { Reflector } from "three/examples/jsm/objects/Reflector.js";
 import { getArtworkTransformUrl } from "../../lib/catalogue";
 import { blendPalettes, DEFAULT_PALETTE, extractSwatches, type RGB, type Swatch } from "../../lib/flow-gallery/palette";
 import { CORRIDOR, type Hanging, type Layout } from "../../lib/flow-gallery/layout";
 import { DUST_FRAGMENT, DUST_VERTEX, PAINTING_FRAGMENT, PAINTING_VERTEX, SURFACE_FRAGMENT, SURFACE_VERTEX, WATER_FRAGMENT, WATER_VERTEX } from "./shaders";
-import { CHROMA_STREAK_INTENSITY, CHROMA_STREAK_SPEED, NEBULA_INTENSITY, PAINTING_FLOW_AMPLITUDE, SCROLL_DIRECTION, STAR_DENSITY, WATER_AGITATION, WATER_REFLECTION_INTENSITY, WATER_REFLECTION_RESOLUTION, WATER_RIPPLE_STRENGTH } from "./tuning";
+import { BAND_COUNT, BAND_STRIATION, BAND_WIDTH, CHROMA_STREAK_INTENSITY, CHROMA_STREAK_SPEED, FLOOR_DARKNESS, FLOOR_REFLECTION, PAINTING_FLOW_AMPLITUDE, SCROLL_DIRECTION, STAR_DENSITY, WARP_ON_WALK, WATERCOLOR_GRAIN, WATER_AGITATION, WATER_RIPPLE_STRENGTH } from "./tuning";
 
 export type EngineState = { wing: number; focus: number };
 
@@ -71,7 +70,7 @@ function buildSurfaces(layout: Layout) {
   const pos: number[] = []; const uvs: number[] = []; const aS: number[] = []; const aKind: number[] = []; const index: number[] = [];
   const vert = (x: number, y: number, z: number, u: number, v: number, s: number, kind: number) => { pos.push(x, y, z); uvs.push(u, v); aS.push(s); aKind.push(kind); return pos.length / 3 - 1; };
   // floor lives in its own geometry, in the mesh-local plane (x, -z) so a -90deg X rotation lays it flat
-  const fpos: number[] = []; const fidx: number[] = [];
+  const fpos: number[] = []; const fidx: number[] = []; const fS: number[] = []; const fD: number[] = []; const fR: number[] = [];
   let baseL = 0; let baseR = 0; let baseC = 0;
   let prev: number | null = null; let fprev: number | null = null;
   const row = (s: number, uL: number, uR: number, uC: number) => {
@@ -84,7 +83,7 @@ function buildSurfaces(layout: Layout) {
     if (prev !== null) for (const [a, c] of [[0, 1], [2, 3], [4, 5]]) index.push(prev + a, prev + c, b + c, prev + a, b + c, b + a);
     prev = b;
     const fb = fpos.length / 3;
-    fpos.push(lx, -lz, 0, px, -pz, 0);
+    fpos.push(lx, -lz, 0, px, -pz, 0); fS.push(s, s); fD.push(-hw, hw); fR.push(rx, rz, rx, rz);
     if (fprev !== null) fidx.push(fprev, fprev + 1, fb + 1, fprev, fb + 1, fb);
     fprev = fb;
   };
@@ -116,6 +115,9 @@ function buildSurfaces(layout: Layout) {
   geometry.computeBoundingSphere();
   const floor = new THREE.BufferGeometry();
   floor.setAttribute("position", new THREE.Float32BufferAttribute(fpos, 3));
+  floor.setAttribute("aS", new THREE.Float32BufferAttribute(fS, 1));
+  floor.setAttribute("aD", new THREE.Float32BufferAttribute(fD, 1));
+  floor.setAttribute("aRight", new THREE.Float32BufferAttribute(fR, 2));
   floor.setIndex(fidx);
   floor.computeBoundingSphere();
   return { geometry, floor };
@@ -191,49 +193,37 @@ export function createFlowGallery(options: EngineOptions): FlowGalleryController
   const fogColor = new THREE.Vector3(((FOG_HEX >> 16) & 255) / 255, ((FOG_HEX >> 8) & 255) / 255, (FOG_HEX & 255) / 255);
   const fogRange = new THREE.Vector2(7, 30);
   const flowU = { value: reducedMotion ? 0 : 1 };
-  const phaseU = { value: 0 }; // streak stream phase (advances faster while walking)
+  const phaseU = { value: 0 }; // band drift phase (advances faster while walking)
   const waterTimeU = { value: 0 }; // water clock (advances faster while agitated)
   const agitU = { value: 0 };
-  const oct = mobile ? 3 : 4;
+  const warpU = { value: 0 };
+  // Everything the wall/ceiling band field needs; walls, ceiling and the floor's procedural mirror share these objects.
+  const bandUniforms = {
+    uTime: timeU, uFlow: flowU, uSB: { value: 0 }, uDir: { value: 1 }, uSoft: { value: 3.4 }, uStars: { value: STAR_DENSITY },
+    uStreak: { value: CHROMA_STREAK_INTENSITY }, uStreakSpeed: { value: CHROMA_STREAK_SPEED }, uPhase: phaseU, uWarp: warpU,
+    uBandN: { value: mobile ? Math.min(BAND_COUNT, 3) : Math.min(BAND_COUNT, 4) }, uBandWidth: { value: BAND_WIDTH }, uStri: { value: BAND_STRIATION }, uGrain: { value: WATERCOLOR_GRAIN },
+    uA: { value: shown[0] }, uB: { value: shown[Math.min(1, shown.length - 1)] },
+    uHalf: { value: hw }, uHeight: { value: CORRIDOR.height }, uFog: { value: fogColor }, uFogRange: { value: fogRange },
+  };
 
-  // ---- walls + ceiling: living cosmos --------------------------------------------------------
+  // ---- walls + ceiling: ring-band ribbons --------------------------------------------------------
   const built = buildSurfaces(layout); disposables.push(built.geometry, built.floor);
-  const surfaceMaterial = new THREE.ShaderMaterial({
-    vertexShader: SURFACE_VERTEX, fragmentShader: SURFACE_FRAGMENT, side: THREE.DoubleSide, defines: { OCT: oct },
-    uniforms: {
-      uTime: timeU, uFlow: flowU, uHeight: { value: CORRIDOR.height },
-      uSB: { value: 0 }, uDir: { value: 1 }, uSoft: { value: 3.4 }, uStars: { value: STAR_DENSITY }, uNebula: { value: NEBULA_INTENSITY }, uPhase: phaseU, uStreak: { value: CHROMA_STREAK_INTENSITY }, uStreakSpeed: { value: CHROMA_STREAK_SPEED },
-      uA: { value: shown[0] }, uB: { value: shown[Math.min(1, shown.length - 1)] }, uFog: { value: fogColor }, uFogRange: { value: fogRange },
-    },
-  });
+  const surfaceMaterial = new THREE.ShaderMaterial({ vertexShader: SURFACE_VERTEX, fragmentShader: SURFACE_FRAGMENT, side: THREE.DoubleSide, uniforms: bandUniforms });
   disposables.push(surfaceMaterial);
   const surfaces = new THREE.Mesh(built.geometry, surfaceMaterial); surfaces.frustumCulled = false; scene.add(surfaces);
 
-  // ---- floor: water (planar reflection on desktop, cheap fake otherwise) ---------------------
-  const waterUniforms = () => ({
-    uTime: timeU, uFlow: flowU, uRipple: { value: WATER_RIPPLE_STRENGTH }, uReflect: { value: WATER_REFLECTION_INTENSITY }, uWalk: { value: 0 }, uWaterT: waterTimeU, uAgit: agitU, uAgitScale: { value: WATER_AGITATION }, uStreak: { value: CHROMA_STREAK_INTENSITY }, uStreakSpeed: { value: CHROMA_STREAK_SPEED },
-    uViewer: { value: new THREE.Vector2() }, uTint: { value: new THREE.Vector3(0.2, 0.3, 0.3) }, uFog: { value: fogColor }, uFogRange: { value: fogRange },
-    uGlow: { value: Array.from({ length: 4 }, () => new THREE.Vector3()) }, uGlowCol: { value: Array.from({ length: 4 }, () => new THREE.Vector3(1, 0.85, 0.6)) },
+  // ---- floor: black water with a procedural mirror (bands, ceiling and paintings) ---------------
+  const mirror = {
+    uPC: { value: Array.from({ length: 4 }, () => new THREE.Vector4()) }, uPS: { value: Array.from({ length: 4 }, () => new THREE.Vector3(1, 1, 0)) },
+    uPHas: { value: [0, 0, 0, 0] }, uGlowCol: { value: Array.from({ length: 4 }, () => new THREE.Vector3(1, 0.85, 0.6)) },
+    uPT0: { value: null as THREE.Texture | null }, uPT1: { value: null as THREE.Texture | null }, uPT2: { value: null as THREE.Texture | null }, uPT3: { value: null as THREE.Texture | null },
+  };
+  const floorMaterial = new THREE.ShaderMaterial({
+    vertexShader: WATER_VERTEX, fragmentShader: WATER_FRAGMENT, side: THREE.DoubleSide,
+    uniforms: { ...bandUniforms, ...mirror, uRipple: { value: WATER_RIPPLE_STRENGTH }, uReflect: { value: FLOOR_REFLECTION }, uDark: { value: FLOOR_DARKNESS }, uWalk: { value: 0 }, uWaterT: waterTimeU, uAgit: agitU, uAgitScale: { value: WATER_AGITATION }, uViewer: { value: new THREE.Vector2() } },
   });
-  const fakeFloorMaterial = new THREE.ShaderMaterial({ vertexShader: WATER_VERTEX(false), fragmentShader: WATER_FRAGMENT(false), uniforms: waterUniforms(), side: THREE.DoubleSide });
-  disposables.push(fakeFloorMaterial);
-  const fakeFloor = new THREE.Mesh(built.floor, fakeFloorMaterial); fakeFloor.rotation.x = -Math.PI / 2; fakeFloor.frustumCulled = false; scene.add(fakeFloor);
-  let reflector: Reflector | null = null;
-  const reflectionScale = () => Math.min(window.devicePixelRatio || 1, maxRatio) * WATER_REFLECTION_RESOLUTION;
-  if (!mobile && !reducedMotion) {
-    try {
-      reflector = new Reflector(built.floor, {
-        textureWidth: Math.max(2, Math.floor(root.clientWidth * reflectionScale())), textureHeight: Math.max(2, Math.floor(root.clientHeight * reflectionScale())), multisample: 0, clipBias: 0.003,
-        shader: { name: "FlowWater", uniforms: { color: { value: null }, tDiffuse: { value: null }, textureMatrix: { value: null }, ...waterUniforms() }, vertexShader: WATER_VERTEX(true), fragmentShader: WATER_FRAGMENT(true) },
-      });
-      reflector.rotation.x = -Math.PI / 2; reflector.frustumCulled = false; (reflector.material as THREE.ShaderMaterial).side = THREE.DoubleSide;
-      scene.add(reflector); fakeFloor.visible = false;
-      disposables.push(reflector.getRenderTarget(), reflector.material as THREE.ShaderMaterial);
-    } catch (error) { console.warn("Planar reflection unavailable, using the lightweight water", error); reflector = null; fakeFloor.visible = true; }
-  }
-  // Swap uniform objects that Reflector cloned for ones shared with the rest of the scene.
-  const waterMats = () => (reflector && reflector.visible ? [reflector.material as THREE.ShaderMaterial] : []).concat(fakeFloorMaterial);
-  if (reflector) { const um = (reflector.material as THREE.ShaderMaterial).uniforms; um.uTime = timeU; um.uFlow = flowU; um.uWaterT = waterTimeU; um.uAgit = agitU; um.uFog = { value: fogColor }; um.uFogRange = { value: fogRange }; }
+  disposables.push(floorMaterial);
+  const floorMesh = new THREE.Mesh(built.floor, floorMaterial); floorMesh.rotation.x = -Math.PI / 2; floorMesh.frustumCulled = false; scene.add(floorMesh);
 
   // ---- paintings ---------------------------------------------------------------------------
   const planeGeo = new THREE.PlaneGeometry(1, 1); const boxGeo = new THREE.BoxGeometry(1, 1, 1); disposables.push(planeGeo, boxGeo);
@@ -451,7 +441,6 @@ export function createFlowGallery(options: EngineOptions): FlowGalleryController
   const resize = () => {
     const w = Math.max(1, root.clientWidth); const h = Math.max(1, root.clientHeight);
     renderer.setSize(w, h, false); camera.aspect = w / h; camera.fov = camera.aspect < 1 ? 78 : 58; camera.updateProjectionMatrix();
-    if (reflector) reflector.getRenderTarget().setSize(Math.max(2, Math.floor(w * reflectionScale())), Math.max(2, Math.floor(h * reflectionScale())));
     dustMaterial.uniforms.uScale.value = (h * renderer.getPixelRatio()) / 2;
   };
   const observer = new ResizeObserver(resize); observer.observe(root); cleanups.push(() => observer.disconnect()); resize();
@@ -460,7 +449,7 @@ export function createFlowGallery(options: EngineOptions): FlowGalleryController
 
   // ---- frame loop ---------------------------------------------------------------------------
   let last = performance.now(); let ratio = Math.min(window.devicePixelRatio || 1, maxRatio); let frames = 0; let frameTime = 0; let throttled = false; let maintainClock = 0; let lastWing = -1; let lastFocus = -2; let reported = false; let elapsed = 0;
-  let lowPower = false; let prevS = 0; let walk = 0; const waterTint = new THREE.Vector3();
+  let lowPower = false; let prevS = 0; let walk = 0;
   const nearestFour = () => { const idx = layout.hangings.map((h, i) => [Math.abs(h.s - sCur), i] as const).sort((a, b) => a[0] - b[0]).slice(0, 4).map((e) => e[1]); while (idx.length < 4) idx.push(idx[0] ?? 0); return idx; };
   const ahead = new THREE.Vector3(); const paintPos = new THREE.Vector3(); const camPos = new THREE.Vector3();
   const nearestHanging = () => { let best = -1; let bd = Infinity; layout.hangings.forEach((h, i) => { const d = Math.abs(h.s - sCur); if (d < bd) { bd = d; best = i; } }); return { index: best, dist: bd }; };
@@ -484,8 +473,7 @@ export function createFlowGallery(options: EngineOptions): FlowGalleryController
     const boundary = nb === wing ? w.sEnd : dir > 0 ? w.sEnd : w.sStart;
     const rate = 1 - Math.exp(-dt * 1.4);
     [wing, nb].forEach((i) => shown[i].forEach((v, c) => v.lerp(new THREE.Vector3(...target[i][c]), rate)));
-    const u = surfaceMaterial.uniforms;
-    u.uA.value = shown[wing]; u.uB.value = shown[nb]; u.uSB.value = boundary; u.uDir.value = dir;
+    bandUniforms.uA.value = shown[wing]; bandUniforms.uB.value = shown[nb]; bandUniforms.uSB.value = boundary; bandUniforms.uDir.value = dir;
 
     // paintings: live flow while walking (eases to still when viewed / far / low power), shimmer on hover, halos on approach
     paintings.forEach((p, i) => {
@@ -500,33 +488,33 @@ export function createFlowGallery(options: EngineOptions): FlowGalleryController
       (p.halo.material as THREE.MeshBasicMaterial).opacity = clamp(0.26 + 0.5 * prox + 0.2 * p.hover + shimmer, 0, 1);
     });
     timeU.value = elapsed;
-    // water: tint follows the wing palettes, ripples spread from the viewer, nearest paintings glow in the fake reflection
-    const mCam = smoothstep(-3.4, 3.4, (sCur - boundary) * dir);
-    waterTint.set(0, 0, 0).addScaledVector(shown[wing][1], 1 - mCam).addScaledVector(shown[nb][1], mCam).multiplyScalar(0.8);
+    // walking: stirs the water, drifts the bands and stretches their streaks toward the vanishing point; all settle in ~2s
     const speed = clamp(Math.abs(sCur - prevS) / Math.max(dt, 0.001) / 2.4, 0, 1); walk += (speed - walk) * (1 - Math.exp(-dt * 3)); prevS = sCur;
-    // streak stream and water clocks; agitation rises quickly with movement and settles over ~2s
     const rise = walk > agitU.value ? 6 : 0.9;
     agitU.value += (walk - agitU.value) * (1 - Math.exp(-dt * rise));
+    warpU.value = reducedMotion ? 0 : agitU.value * WARP_ON_WALK;
     if (!reducedMotion) { phaseU.value += dt * (0.25 + 1.4 * walk) * CHROMA_STREAK_SPEED; waterTimeU.value += dt * (1 + 1.6 * agitU.value * WATER_AGITATION); }
-    const near4 = nearestFour();
-    waterMats().forEach((mat) => {
-      const wu = mat.uniforms; wu.uWalk.value = reducedMotion ? 0 : walk; (wu.uViewer.value as THREE.Vector2).set(camera.position.x, -camera.position.z); (wu.uTint.value as THREE.Vector3).copy(waterTint);
-      near4.forEach((idx, k) => {
-        const h = layout.hangings[idx]; const wp = layout.wallPoint(h.s, h.side, 0.5);
-        (wu.uGlow.value as THREE.Vector3[])[k].set(wp.x, -wp.z, 0.35 + 0.65 * (1 - smoothstep(1.5, 8, Math.abs(sCur - h.s))));
-        (wu.uGlowCol.value as THREE.Vector3[])[k].copy(paintings[idx].glow);
-      });
+    // floor mirror: the four nearest paintings are mirrored (their real texture when loaded, else a glow in their colour)
+    floorMaterial.uniforms.uWalk.value = reducedMotion ? 0 : walk;
+    (floorMaterial.uniforms.uViewer.value as THREE.Vector2).set(camera.position.x, -camera.position.z);
+    nearestFour().forEach((idx, k) => {
+      const pp = paintings[idx]; const wp = layout.wallPoint(pp.hang.s, pp.hang.side, 0.07);
+      mirror.uPC.value[k].set(wp.x, wp.z, wp.nx, wp.nz); mirror.uPS.value[k].set(pp.art.scale.x, pp.art.scale.y, 1);
+      const live = pp.state === "loaded" && pp.texture;
+      mirror.uPHas.value[k] = live ? 2 : pp.hasImage ? 1 : 0;
+      mirror.uGlowCol.value[k].copy(pp.glow);
+      (mirror[`uPT${k}` as "uPT0"] as { value: THREE.Texture | null }).value = live ? pp.texture : null;
     });
     if (dustCount) updateDust(reducedMotion ? 0 : elapsed);
     if (!reducedMotion) labelMeshes.forEach((m, i) => { m.position.y = 3.05 + Math.sin(elapsed * 0.6 + i) * 0.04; });
 
-    // adaptive quality: if the device cannot hold ~35fps, drop the planar reflection first, then resolution, then starlight
+    // adaptive quality: if the device cannot hold ~35fps, drop to two bands first, then resolution, then starlight
     frames += 1; frameTime += dt;
     if (frames >= 90) {
       const avg = frameTime / frames; frames = 0; frameTime = 0;
       if (elapsed > 4 && avg > 0.029) {
         lowPower = true;
-        if (reflector?.visible) { reflector.visible = false; fakeFloor.visible = true; }
+        if (bandUniforms.uBandN.value > 2) bandUniforms.uBandN.value = 2;
         else if (ratio > 0.75) { ratio = Math.max(0.75, ratio * 0.85); renderer.setPixelRatio(ratio); resize(); }
         else if (!throttled && dustCount) { throttled = true; dustGeometry.setDrawRange(0, Math.floor(dustCount * 0.35)); }
       }
