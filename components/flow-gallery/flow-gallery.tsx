@@ -1,0 +1,95 @@
+"use client";
+
+import Link from "next/link";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { captureError } from "../../lib/client-error-capture";
+import { buildLayout } from "../../lib/flow-gallery/layout";
+import type { CatalogueWork } from "../shop-catalogue";
+import type { FlowGalleryController } from "./engine";
+
+type Props = { works: CatalogueWork[]; toolbar: ReactNode; onFail: (reason: string) => void };
+
+export default function FlowGallery({ works, toolbar, onFail }: Props) {
+  const layout = useMemo(() => buildLayout(works), [works]);
+  const rootRef = useRef<HTMLDivElement>(null);
+  const canvasRef = useRef<HTMLCanvasElement>(null);
+  const controllerRef = useRef<FlowGalleryController | null>(null);
+  const failRef = useRef(onFail);
+  const [ready, setReady] = useState(false);
+  const [view, setView] = useState({ wing: 0, focus: -1 });
+
+  useEffect(() => { failRef.current = onFail; }, [onFail]);
+
+  useEffect(() => {
+    const canvas = canvasRef.current; const root = rootRef.current;
+    if (!canvas || !root) return;
+    let cancelled = false;
+    const fail = (error: unknown) => {
+      if (cancelled) return;
+      captureError("shop", "FlowGallery", "init-error", error);
+      failRef.current(error instanceof Error ? error.message : "Gallery failed to start");
+    };
+    import("./engine").then(({ createFlowGallery }) => {
+      if (cancelled) return;
+      try {
+        controllerRef.current = createFlowGallery({
+          canvas, root, layout,
+          mobile: window.innerWidth < 760 || window.matchMedia("(pointer: coarse)").matches,
+          reducedMotion: window.matchMedia("(prefers-reduced-motion: reduce)").matches,
+          onState: (next) => setView(next), onReady: () => setReady(true), onFail: fail,
+        });
+      } catch (error) { fail(error); }
+    }).catch(fail);
+    return () => { cancelled = true; controllerRef.current?.dispose(); controllerRef.current = null; };
+  }, [layout]);
+
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (event.altKey || event.ctrlKey || event.metaKey) return;
+      if ((event.target as HTMLElement | null)?.closest("input, textarea, select, [role=dialog]")) return;
+      const c = controllerRef.current; if (!c) return;
+      const handled = event.key === "ArrowRight" || event.key === "ArrowDown" || event.key === "PageDown" ? (c.step(1), true)
+        : event.key === "ArrowLeft" || event.key === "ArrowUp" || event.key === "PageUp" ? (c.step(-1), true)
+        : event.key === "Home" ? (c.goToStart(), true) : event.key === "End" ? (c.goToEnd(), true) : false;
+      if (handled) event.preventDefault();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
+
+  const goWing = useCallback((index: number) => controllerRef.current?.goToWing(index), []);
+  const wing = layout.wings[view.wing];
+  const focused = view.focus >= 0 ? layout.hangings[view.focus]?.work : undefined;
+
+  return (
+    <div className="cf-fg" data-ready={ready} ref={rootRef} role="region" aria-label="Flow Gallery, a walkable corridor of original paintings">
+      <canvas aria-hidden="true" className="cf-fg-canvas" ref={canvasRef} />
+      <div aria-hidden="true" className="cf-fg-vignette" />
+      <div className="cf-fg-top">
+        <Link className="cf-fg-back" href="/">← Back home</Link>
+        {toolbar}
+      </div>
+      {!ready && <div className="cf-fg-loading" role="status">Opening the gallery…</div>}
+      <button aria-label="Previous piece" className="cf-fg-arrow cf-fg-arrow-prev" onClick={() => controllerRef.current?.step(-1)} type="button">‹</button>
+      <button aria-label="Next piece" className="cf-fg-arrow cf-fg-arrow-next" onClick={() => controllerRef.current?.step(1)} type="button">›</button>
+      <div className="cf-fg-caption">
+        <div className="cf-fg-piece" aria-live="polite">{focused ? `${focused.title} · ${focused.year}` : " "}</div>
+        <div className="cf-fg-walking">
+          <button className="cf-fg-link" disabled={view.wing === 0} onClick={() => goWing(view.wing - 1)} type="button">‹ Previous collection</button>
+          <span>You are walking through · <strong>{wing?.name}</strong></span>
+          <button className="cf-fg-link" disabled={view.wing >= layout.wings.length - 1} onClick={() => goWing(view.wing + 1)} type="button">Next collection ›</button>
+        </div>
+        <div className="cf-fg-hint">Scroll or drag to walk · ← → to step between pieces</div>
+      </div>
+      <nav aria-label="All works (gallery list)" className="cf-sr-only">
+        <h2>Works in the gallery</h2>
+        {layout.wings.map((w) => (
+          <section key={w.index}>
+            <h3>{w.name}</h3>
+            <ul>{w.works.map((work) => <li key={work.id}><Link href={`/shop/${work.slug}`}>{work.title}, {work.year}, {work.status}</Link></li>)}</ul>
+          </section>
+        ))}
+      </nav>
+    </div>
+  );
+}

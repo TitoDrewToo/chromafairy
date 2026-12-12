@@ -3,7 +3,8 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { createClient } from "../../lib/supabase/server";
 import { getArtworkUrl } from "../../lib/catalogue";
-import ShopCatalogue, { type CatalogueImage, type CatalogueWork } from "../../components/shop-catalogue";
+import { type CatalogueImage, type CatalogueWork } from "../../components/shop-catalogue";
+import ShopView from "../../components/shop-view";
 import ShopSkeleton from "../../components/shop-skeleton";
 import { absoluteUrl } from "../../lib/site";
 import "./shop.css";
@@ -84,7 +85,7 @@ async function ShopData() {
     images: imagesByWork.get(work.id) ?? [],
   }));
 
-  return <ShopCatalogue works={catalogueWorks} />;
+  return <ShopView works={catalogueWorks} />;
 }
 
 function ShopMessage({ message }: { message: string }) {
