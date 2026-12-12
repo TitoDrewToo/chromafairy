@@ -3,6 +3,5 @@
 const mod = await import(new URL("../../components/flow-gallery/shaders.ts", import.meta.url).href);
 process.stdout.write(JSON.stringify({
   SKY: mod.SKY,
-  SURFACE_VERTEX: mod.SURFACE_VERTEX, SURFACE_FRAGMENT: mod.SURFACE_FRAGMENT,
-  WATER_VERTEX: mod.WATER_VERTEX, WATER_FRAGMENT: mod.WATER_FRAGMENT,
+  BACKDROP_VERTEX: mod.BACKDROP_VERTEX, BACKDROP_FRAGMENT: mod.BACKDROP_FRAGMENT,
 }));

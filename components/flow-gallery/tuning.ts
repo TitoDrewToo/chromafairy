@@ -14,22 +14,26 @@ export const FLOOR_DARKNESS = 0.96;
 /** Strength of the procedural mirror on the floor (deep sky and paintings). Raise if not obvious. */
 export const FLOOR_REFLECTION = 1;
 
-// ---- deep sky behind the glass walls and ceiling (revision G) ----
-/** Number of huge swept ring arcs in the sky (0-3). */
-export const SKY_RING_COUNT = 3;
-/** Width of the ring bands relative to their distance (1 = default; 0.7 slimmer arcs, 1.3 broader sweeps). */
-export const SKY_RING_SCALE = 1;
-/** Colour saturation of the sky (1 = as mixed, 1.25 = default, rich; 0.8 calmer). */
-export const SKY_SATURATION = 1.25;
-/** Overall brightness of the sky (1 = default). Lower it if the paintings stop dominating. */
-export const SKY_BRIGHTNESS = 1;
-/** Strength of the painterly nebula washes (0 = none, 0.8 = default). */
-export const NEBULA_AMOUNT = 0.8;
+// ---- deep sky: one continuous dome, no corridor box (revision H/H2: ref 7 nebula clouds) ----
+/** Colour saturation of the sky (1 = as mixed, 1.5 = default, rich; 1.1 calmer). */
+export const SKY_SATURATION = 1.5;
+/** Overall brightness of the sky (1.1 = default). Lower it if the paintings stop dominating. */
+export const SKY_BRIGHTNESS = 1.1;
+/** Strength of the nebula clouds (0 = stars only, 1 = default). */
+export const CLOUD_AMOUNT = 1;
+/** Size of the cloud forms (1 = default; 1.4 larger masses, 0.7 finer and busier). */
+export const CLOUD_SCALE = 1;
+/** Strength of the thin filaments and near wisps (0 = soft masses only). */
+export const FILAMENT_AMOUNT = 1;
+/** Darkness of the dust lanes cutting through the clouds (0 = none, 1 = deep). */
+export const DUST_LANES = 0.8;
+/** How strongly the cloud layers shift with walking (near wisps stream past faster than far clouds). 0 = fixed sky. */
+export const CLOUD_PARALLAX = 1;
+/** Slow drift of the clouds at rest along the sides and overhead (1 = about a quarter of walking pace; 0 = still). */
+export const CLOUD_DRIFT = 1;
 /** Share of sky cells that hold a star (higher = more stars). */
-export const STAR_DENSITY = 0.3;
-/** Visibility of the glass: faint corner lines, panel joints and sheen (0 = invisible, 1 = default, 2 = clearly glass). */
-export const GLASS_EDGE = 1;
-/** Warp streaks rushing out of the vanishing point while walking; they fade within ~2s of stopping. 0 = off. */
-export const WARP_ON_WALK = 0.8;
-/** Watercolour edge pooling, pigment granulation and paper grain in the nebula (low = clean, high = painterly). */
-export const WATERCOLOR_GRAIN = 0.4;
+export const STAR_DENSITY = 0.35;
+/** Share of sky cells (coarse grid) holding a four-point sparkle star (0 = none). */
+export const SPARKLE_STARS = 0.1;
+/** Faint radial speed streaks while walking; they fade within ~2s of stopping. 0 = off. */
+export const WARP_ON_WALK = 0.5;
