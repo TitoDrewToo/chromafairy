@@ -14,12 +14,6 @@ export const CHROMA_STREAK_SPEED = 1;
 export const WATER_AGITATION = 1;
 /** +1 keeps the current mapping (wheel down / swipe up = deeper). Set to -1 to flip scroll and swipe direction. */
 export const SCROLL_DIRECTION = 1;
-/** Ring bands across walls and ceiling (1-4). Fewer, bigger bands read as more calm. */
-export const BAND_COUNT = 3;
-/** Band width multiplier (1 = default, ~0.6 thin, ~1.5 broad). */
-export const BAND_WIDTH = 1;
-/** Strength of the fine parallel striations inside each band (0 = smooth, 1 = strongly ruled). */
-export const BAND_STRIATION = 0.6;
 /** How far the bands stretch toward the vanishing point (with extra fine streaks) while walking; settles in ~2s. 0 = off. */
 export const WARP_ON_WALK = 0.7;
 /** Watercolour edge bleed, pigment pooling and paper grain on the bands (low = clean, high = painterly). */
@@ -28,3 +22,15 @@ export const WATERCOLOR_GRAIN = 0.35;
 export const FLOOR_DARKNESS = 0.96;
 /** Strength of the procedural mirror on the floor (bands, ceiling and paintings). Raise if not obvious. */
 export const FLOOR_REFLECTION = 1;
+/** Share of form slots that hold a curling ring form (0 = empty hall, 1 = full). Keep modest: lots of dark space. */
+export const FORM_DENSITY = 0.55;
+/** Size of the forms (1 = default; 0.6 small, 1.5 sweeping). */
+export const FORM_SCALE = 1;
+/** How much the ring forms twist and warp into U and S curves (0 = plain ellipses). */
+export const CURL_AMOUNT = 1;
+/** Bokeh / warp burst frequency (1 = one bloom every ~16s per burst; 0 disables bursts). */
+export const BURST_RATE = 1;
+/** Strength of the painterly nebula washes (0 = none). */
+export const NEBULA_WASH = 0.5;
+/** Share of cells with a diagonal shooting-star streak (0 = none). */
+export const SHOOTING_STARS = 0.35;

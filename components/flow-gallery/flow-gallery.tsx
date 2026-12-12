@@ -67,7 +67,7 @@ export default function FlowGallery({ works, toolbar, onFail }: Props) {
     return () => window.removeEventListener("keydown", onKey);
   }, []);
 
-  const goWing = useCallback((index: number) => controllerRef.current?.goToWing(index), []);
+  const goWing = useCallback((index: number, dir: 1 | -1) => controllerRef.current?.goToWing(index, dir), []);
   const wing = layout.wings[view.wing];
   const focused = view.focus >= 0 ? layout.hangings[view.focus]?.work : undefined;
 
@@ -87,9 +87,9 @@ export default function FlowGallery({ works, toolbar, onFail }: Props) {
       <div className="cf-fg-caption">
         <div className="cf-fg-piece" aria-live="polite">{focused ? `${focused.title} · ${focused.year}` : " "}</div>
         <div className="cf-fg-walking">
-          <button className="cf-fg-link" disabled={view.wing === 0} onClick={() => goWing(view.wing - 1)} type="button">‹ Previous collection</button>
+          <button className="cf-fg-link" disabled={layout.wings.length < 2} onClick={() => goWing(view.wing - 1, -1)} type="button">‹ Previous collection</button>
           <span>You are walking through · <strong>{wing?.name}</strong></span>
-          <button className="cf-fg-link" disabled={view.wing >= layout.wings.length - 1} onClick={() => goWing(view.wing + 1)} type="button">Next collection ›</button>
+          <button className="cf-fg-link" disabled={layout.wings.length < 2} onClick={() => goWing(view.wing + 1, 1)} type="button">Next collection ›</button>
         </div>
         <div className="cf-fg-hint">Scroll or drag to walk · hover a painting, click to move in</div>
       </div>
