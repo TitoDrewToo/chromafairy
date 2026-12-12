@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { captureError } from "../../lib/client-error-capture";
 import { buildLayout } from "../../lib/flow-gallery/layout";
 import type { CatalogueWork } from "../shop-catalogue";
