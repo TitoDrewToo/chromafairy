@@ -58,9 +58,6 @@ html.cf-gallery-active, html.cf-gallery-active body { overflow: hidden; }
 
 .cf-fg:focus { outline: none; }
 .cf-fg-pill { position: absolute; z-index: 3; padding: 8px 14px; transform: translate(-50%, -150%); border: 1px solid rgba(231, 206, 150, .6); border-radius: 999px; background: rgba(14, 11, 9, .7); color: #f7ecd6; font-size: 10px; letter-spacing: .22em; pointer-events: none; text-transform: uppercase; white-space: nowrap; }
-.cf-fg-closer { padding: 9px 20px; border: 1px solid rgba(231, 206, 150, .65); border-radius: 999px; background: rgba(14, 11, 9, .55); color: #f7ecd6; cursor: pointer; font: 400 11px/1 "Jost", system-ui, sans-serif; letter-spacing: .22em; text-transform: uppercase; transition: background .2s ease, color .2s ease; }
-.cf-fg-closer:hover, .cf-fg-closer:focus-visible { background: rgba(231, 206, 150, .92); color: #1a1510; }
-.cf-fg-closer:focus-visible { outline: 2px solid #f7ecd6; outline-offset: 3px; }
 
 .cf-lc-backdrop { position: absolute; z-index: 5; inset: 0; display: grid; place-items: center; padding: 18px; background: rgba(8, 7, 8, .82); animation: cf-lc-fade 200ms ease-out both; touch-action: auto; user-select: text; -webkit-user-select: text; }
 @media (hover: hover) and (min-width: 900px) { .cf-lc-backdrop { backdrop-filter: blur(8px); } }

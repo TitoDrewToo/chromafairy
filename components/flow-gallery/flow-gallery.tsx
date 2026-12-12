@@ -22,7 +22,7 @@ export default function FlowGallery({ works, toolbar, onFail }: Props) {
   const [openIndex, setOpenIndex] = useState<number | null>(null);
   const viewRef = useRef(view);
   const openRef = useRef(openIndex);
-  useEffect(() => { viewRef.current = view; openRef.current = openIndex; controllerRef.current?.setInteractive(openIndex === null); });
+  useEffect(() => { viewRef.current = view; openRef.current = openIndex; controllerRef.current?.setInteractive(openIndex === null); controllerRef.current?.setViewing(openIndex ?? -1); });
 
   useEffect(() => { failRef.current = onFail; }, [onFail]);
 
@@ -54,7 +54,6 @@ export default function FlowGallery({ works, toolbar, onFail }: Props) {
       if (event.altKey || event.ctrlKey || event.metaKey) return;
       if (openRef.current !== null || (event.target as HTMLElement | null)?.closest("input, textarea, select, [role=dialog]")) return;
       const c = controllerRef.current; if (!c) return;
-      if (event.key === "Enter" && viewRef.current.focus >= 0 && !(event.target as HTMLElement | null)?.closest("button, a")) { event.preventDefault(); setOpenIndex(viewRef.current.focus); return; }
       const handled = event.key === "ArrowRight" || event.key === "ArrowDown" || event.key === "PageDown" ? (c.step(1), true)
         : event.key === "ArrowLeft" || event.key === "ArrowUp" || event.key === "PageUp" ? (c.step(-1), true)
         : event.key === "Home" ? (c.goToStart(), true) : event.key === "End" ? (c.goToEnd(), true) : false;
@@ -87,7 +86,7 @@ export default function FlowGallery({ works, toolbar, onFail }: Props) {
           <span>You are walking through · <strong>{wing?.name}</strong></span>
           <button className="cf-fg-link" disabled={view.wing >= layout.wings.length - 1} onClick={() => goWing(view.wing + 1)} type="button">Next collection ›</button>
         </div>
-        <div className="cf-fg-hint">Scroll or drag to walk · ← → to step between pieces · Enter to look closer</div>
+        <div className="cf-fg-hint">Scroll or drag to walk · click a painting to look closer</div>
       </div>
       {openIndex !== null && layout.hangings[openIndex] && <LookCloser onClose={() => setOpenIndex(null)} restoreFocus={() => rootRef.current?.focus()} work={layout.hangings[openIndex].work} />}
       <nav aria-label="All works (gallery list)" className="cf-sr-only">

@@ -1,10 +1,12 @@
 // Flow Gallery engine: a three.js corridor with bends, palette-driven flowing surfaces and
 // static framed paintings. Framework-free; the React wrapper (flow-gallery.tsx) owns the UI.
 import * as THREE from "three";
+import { Reflector } from "three/examples/jsm/objects/Reflector.js";
 import { getArtworkTransformUrl } from "../../lib/catalogue";
 import { blendPalettes, DEFAULT_PALETTE, extractSwatches, type RGB, type Swatch } from "../../lib/flow-gallery/palette";
 import { CORRIDOR, type Hanging, type Layout } from "../../lib/flow-gallery/layout";
-import { SURFACE_FRAGMENT, SURFACE_VERTEX } from "./shaders";
+import { DUST_FRAGMENT, DUST_VERTEX, PAINTING_FRAGMENT, PAINTING_VERTEX, SURFACE_FRAGMENT, SURFACE_VERTEX, WATER_FRAGMENT, WATER_VERTEX } from "./shaders";
+import { CHROMA_STREAK_INTENSITY, CHROMA_STREAK_SPEED, NEBULA_INTENSITY, PAINTING_FLOW_AMPLITUDE, STAR_DENSITY, WATER_REFLECTION_INTENSITY, WATER_REFLECTION_RESOLUTION, WATER_RIPPLE_STRENGTH } from "./tuning";
 
 export type EngineState = { wing: number; focus: number };
 
@@ -28,6 +30,8 @@ export type FlowGalleryController = {
   goToStart: () => void;
   goToEnd: () => void;
   setInteractive: (on: boolean) => void;
+  /** Index of the painting shown in the Look closer overlay (-1 for none); that wall painting eases to still. */
+  setViewing: (index: number) => void;
 };
 
 const FOG_HEX = 0x0b0a0c;
@@ -43,7 +47,9 @@ type Painting = {
   frame: THREE.Mesh;
   art: THREE.Mesh;
   halo: THREE.Mesh;
-  material: THREE.MeshBasicMaterial;
+  material: THREE.ShaderMaterial;
+  amp: number;
+  glow: THREE.Vector3;
   texture: THREE.Texture | null;
   state: "idle" | "queued" | "loading" | "loaded" | "failed";
   fade: number;
@@ -60,20 +66,23 @@ function buildSurfaces(layout: Layout) {
   const hw = CORRIDOR.halfWidth; const H = CORRIDOR.height;
   const pos: number[] = []; const uvs: number[] = []; const aS: number[] = []; const aKind: number[] = []; const index: number[] = [];
   const vert = (x: number, y: number, z: number, u: number, v: number, s: number, kind: number) => { pos.push(x, y, z); uvs.push(u, v); aS.push(s); aKind.push(kind); return pos.length / 3 - 1; };
+  // floor lives in its own geometry, in the mesh-local plane (x, -z) so a -90deg X rotation lays it flat
+  const fpos: number[] = []; const fidx: number[] = [];
   let baseL = 0; let baseR = 0; let baseC = 0;
-  let prev: number | null = null;
+  let prev: number | null = null; let fprev: number | null = null;
   const row = (s: number, uL: number, uR: number, uC: number) => {
     const p = layout.pointAt(s); const rx = Math.cos(p.h); const rz = Math.sin(p.h);
     const lx = p.x - rx * hw; const lz = p.z - rz * hw; const px = p.x + rx * hw; const pz = p.z + rz * hw;
     const b = pos.length / 3;
     vert(lx, 0, lz, uL, 0, s, 0); vert(lx, H, lz, uL, H, s, 0);
     vert(px, 0, pz, uR, 0, s, 0); vert(px, H, pz, uR, H, s, 0);
-    vert(lx, 0, lz, uC, -hw, s, 2); vert(px, 0, pz, uC, hw, s, 2);
     vert(lx, H, lz, uC, -hw, s, 1); vert(px, H, pz, uC, hw, s, 1);
-    if (prev !== null) {
-      for (const [a, c] of [[0, 1], [2, 3], [4, 5], [6, 7]]) index.push(prev + a, prev + c, b + c, prev + a, b + c, b + a);
-    }
+    if (prev !== null) for (const [a, c] of [[0, 1], [2, 3], [4, 5]]) index.push(prev + a, prev + c, b + c, prev + a, b + c, b + a);
     prev = b;
+    const fb = fpos.length / 3;
+    fpos.push(lx, -lz, 0, px, -pz, 0);
+    if (fprev !== null) fidx.push(fprev, fprev + 1, fb + 1, fprev, fb + 1, fb);
+    fprev = fb;
   };
   layout.pieces.forEach((piece, pi) => {
     const n = piece.kind === "arc" ? Math.ceil(piece.length / 0.6) : Math.max(1, Math.ceil(piece.length / 6));
@@ -101,7 +110,11 @@ function buildSurfaces(layout: Layout) {
   geometry.setAttribute("aKind", new THREE.Float32BufferAttribute(aKind, 1));
   geometry.setIndex(index);
   geometry.computeBoundingSphere();
-  return geometry;
+  const floor = new THREE.BufferGeometry();
+  floor.setAttribute("position", new THREE.Float32BufferAttribute(fpos, 3));
+  floor.setIndex(fidx);
+  floor.computeBoundingSphere();
+  return { geometry, floor };
 }
 
 function makeHaloTexture() {
@@ -169,28 +182,62 @@ export function createFlowGallery(options: EngineOptions): FlowGalleryController
     target[wing] = blendPalettes(sets);
   };
 
-  // ---- corridor surfaces -------------------------------------------------------------------
-  const surfaceGeometry = buildSurfaces(layout); disposables.push(surfaceGeometry);
+  // ---- shared uniforms ----------------------------------------------------------------------
+  const timeU = { value: 0 };
+  const fogColor = new THREE.Vector3(((FOG_HEX >> 16) & 255) / 255, ((FOG_HEX >> 8) & 255) / 255, (FOG_HEX & 255) / 255);
+  const fogRange = new THREE.Vector2(7, 30);
+  const flowU = { value: reducedMotion ? 0 : 1 };
+  const oct = mobile ? 3 : 4;
+
+  // ---- walls + ceiling: living cosmos --------------------------------------------------------
+  const built = buildSurfaces(layout); disposables.push(built.geometry, built.floor);
   const surfaceMaterial = new THREE.ShaderMaterial({
-    vertexShader: SURFACE_VERTEX, fragmentShader: SURFACE_FRAGMENT, side: THREE.DoubleSide,
-    defines: { OCT: mobile ? 3 : 4 },
+    vertexShader: SURFACE_VERTEX, fragmentShader: SURFACE_FRAGMENT, side: THREE.DoubleSide, defines: { OCT: oct },
     uniforms: {
-      uTime: { value: 0 }, uFlow: { value: reducedMotion ? 0 : 1 }, uHalf: { value: hw }, uHeight: { value: CORRIDOR.height },
-      uSB: { value: 0 }, uDir: { value: 1 }, uSoft: { value: 3.4 },
-      uA: { value: shown[0] }, uB: { value: shown[Math.min(1, shown.length - 1)] },
-      uFog: { value: new THREE.Vector3(((FOG_HEX >> 16) & 255) / 255, ((FOG_HEX >> 8) & 255) / 255, (FOG_HEX & 255) / 255) },
-      uFogRange: { value: new THREE.Vector2(7, 30) },
+      uTime: timeU, uFlow: flowU, uHeight: { value: CORRIDOR.height },
+      uSB: { value: 0 }, uDir: { value: 1 }, uSoft: { value: 3.4 }, uStars: { value: STAR_DENSITY }, uNebula: { value: NEBULA_INTENSITY }, uStreak: { value: CHROMA_STREAK_INTENSITY }, uStreakSpeed: { value: CHROMA_STREAK_SPEED },
+      uA: { value: shown[0] }, uB: { value: shown[Math.min(1, shown.length - 1)] }, uFog: { value: fogColor }, uFogRange: { value: fogRange },
     },
   });
   disposables.push(surfaceMaterial);
-  const surfaces = new THREE.Mesh(surfaceGeometry, surfaceMaterial); surfaces.frustumCulled = false; scene.add(surfaces);
+  const surfaces = new THREE.Mesh(built.geometry, surfaceMaterial); surfaces.frustumCulled = false; scene.add(surfaces);
+
+  // ---- floor: water (planar reflection on desktop, cheap fake otherwise) ---------------------
+  const waterUniforms = () => ({
+    uTime: timeU, uFlow: flowU, uRipple: { value: WATER_RIPPLE_STRENGTH }, uReflect: { value: WATER_REFLECTION_INTENSITY }, uWalk: { value: 0 }, uStreak: { value: CHROMA_STREAK_INTENSITY }, uStreakSpeed: { value: CHROMA_STREAK_SPEED },
+    uViewer: { value: new THREE.Vector2() }, uTint: { value: new THREE.Vector3(0.2, 0.3, 0.3) }, uFog: { value: fogColor }, uFogRange: { value: fogRange },
+    uGlow: { value: Array.from({ length: 4 }, () => new THREE.Vector3()) }, uGlowCol: { value: Array.from({ length: 4 }, () => new THREE.Vector3(1, 0.85, 0.6)) },
+  });
+  const fakeFloorMaterial = new THREE.ShaderMaterial({ vertexShader: WATER_VERTEX(false), fragmentShader: WATER_FRAGMENT(false), uniforms: waterUniforms(), side: THREE.DoubleSide });
+  disposables.push(fakeFloorMaterial);
+  const fakeFloor = new THREE.Mesh(built.floor, fakeFloorMaterial); fakeFloor.rotation.x = -Math.PI / 2; fakeFloor.frustumCulled = false; scene.add(fakeFloor);
+  let reflector: Reflector | null = null;
+  const reflectionScale = () => Math.min(window.devicePixelRatio || 1, maxRatio) * WATER_REFLECTION_RESOLUTION;
+  if (!mobile && !reducedMotion) {
+    try {
+      reflector = new Reflector(built.floor, {
+        textureWidth: Math.max(2, Math.floor(root.clientWidth * reflectionScale())), textureHeight: Math.max(2, Math.floor(root.clientHeight * reflectionScale())), multisample: 0, clipBias: 0.003,
+        shader: { name: "FlowWater", uniforms: { color: { value: null }, tDiffuse: { value: null }, textureMatrix: { value: null }, ...waterUniforms() }, vertexShader: WATER_VERTEX(true), fragmentShader: WATER_FRAGMENT(true) },
+      });
+      reflector.rotation.x = -Math.PI / 2; reflector.frustumCulled = false; (reflector.material as THREE.ShaderMaterial).side = THREE.DoubleSide;
+      scene.add(reflector); fakeFloor.visible = false;
+      disposables.push(reflector.getRenderTarget(), reflector.material as THREE.ShaderMaterial);
+    } catch (error) { console.warn("Planar reflection unavailable, using the lightweight water", error); reflector = null; fakeFloor.visible = true; }
+  }
+  // Swap uniform objects that Reflector cloned for ones shared with the rest of the scene.
+  const waterMats = () => (reflector && reflector.visible ? [reflector.material as THREE.ShaderMaterial] : []).concat(fakeFloorMaterial);
+  if (reflector) { const um = (reflector.material as THREE.ShaderMaterial).uniforms; um.uTime = timeU; um.uFlow = flowU; um.uFog = { value: fogColor }; um.uFogRange = { value: fogRange }; }
 
   // ---- paintings ---------------------------------------------------------------------------
   const planeGeo = new THREE.PlaneGeometry(1, 1); const boxGeo = new THREE.BoxGeometry(1, 1, 1); disposables.push(planeGeo, boxGeo);
   const haloTexture = makeHaloTexture(); disposables.push(haloTexture);
   const frameMaterial = new THREE.MeshBasicMaterial({ color: 0x2b2118 }); disposables.push(frameMaterial);
+  const paintingBase = new THREE.Vector3(0x3a / 255, 0x34 / 255, 0x2c / 255);
   const paintings: Painting[] = layout.hangings.map((hang) => {
-    const material = new THREE.MeshBasicMaterial({ color: 0x3a342c }); disposables.push(material);
+    const material = new THREE.ShaderMaterial({
+      vertexShader: PAINTING_VERTEX, fragmentShader: PAINTING_FRAGMENT, defines: { OCT: 3 },
+      uniforms: { uTex: { value: null }, uTexRes: { value: new THREE.Vector2(1, 1) }, uTime: timeU, uAmp: { value: 0 }, uFade: { value: 0 }, uBright: { value: 1 }, uHas: { value: 0 }, uBase: { value: paintingBase }, uFog: { value: fogColor }, uFogRange: { value: fogRange } },
+    }); disposables.push(material);
     const haloMaterial = new THREE.MeshBasicMaterial({ map: haloTexture, color: 0xffe2b0, transparent: true, opacity: 0.45, blending: THREE.AdditiveBlending, depthWrite: false, fog: false }); disposables.push(haloMaterial);
     const art = new THREE.Mesh(planeGeo, material);
     const frame = new THREE.Mesh(boxGeo, frameMaterial);
@@ -202,7 +249,7 @@ export function createFlowGallery(options: EngineOptions): FlowGalleryController
     const w = hang.work;
     const aspect = w.width && w.height ? clamp(w.width / w.height, 0.4, 2.6) : 0.8;
     const cm = lengthInCm(w);
-    const painting: Painting = { hang, aspect, baseHeight: cm ? clamp(0.88 + cm / 400, 0.9, 1.1) * 1.45 : 1.45, frame, art, halo, material, texture: null, state: "idle", fade: 0, hover: 0, hasImage: Boolean(w.images[0]?.storage_path) };
+    const painting: Painting = { hang, aspect, baseHeight: cm ? clamp(0.88 + cm / 400, 0.9, 1.1) * 1.45 : 1.45, frame, art, halo, material, texture: null, amp: 0, glow: new THREE.Vector3(1, 0.85, 0.6), state: "idle", fade: 0, hover: 0, hasImage: Boolean(w.images[0]?.storage_path) };
     fit(painting);
     if (!painting.hasImage) painting.state = "failed";
     return painting;
@@ -225,24 +272,25 @@ export function createFlowGallery(options: EngineOptions): FlowGalleryController
     });
   });
 
-  // ---- fairy dust ---------------------------------------------------------------------------
+  // ---- starlight: warm, slow, firefly-like points that twinkle now and then --------------------
   const DUST_WINDOW = 34;
   const dustCount = reducedMotion ? 0 : mobile ? 90 : 220;
   const dustPos = new Float32Array(dustCount * 3);
-  const dustSeeds = Array.from({ length: dustCount }, () => ({ s: Math.random() * DUST_WINDOW, lat: (Math.random() * 2 - 1) * (hw - 0.3), y: 0.3 + Math.random() * (CORRIDOR.height - 0.7), spd: 0.2 + Math.random() * 0.35, ph: Math.random() * 6.28, amp: 0.08 + Math.random() * 0.22 }));
-  const dustGeometry = new THREE.BufferGeometry(); dustGeometry.setAttribute("position", new THREE.BufferAttribute(dustPos, 3)); dustGeometry.boundingSphere = new THREE.Sphere(new THREE.Vector3(), 1e5);
-  const dustMaterial = new THREE.PointsMaterial({ map: haloTexture, color: 0xffe6b8, size: mobile ? 0.085 : 0.07, sizeAttenuation: true, transparent: true, opacity: 0.85, blending: THREE.AdditiveBlending, depthWrite: false });
+  const dustSeeds = Array.from({ length: dustCount }, () => ({ s: Math.random() * DUST_WINDOW, lat: (Math.random() * 2 - 1) * (hw - 0.3), y: 0.3 + Math.random() * (CORRIDOR.height - 0.7), spd: 0.08 + Math.random() * 0.16, ph: Math.random() * 6.28, amp: 0.15 + Math.random() * 0.35 }));
+  const dustGeometry = new THREE.BufferGeometry(); dustGeometry.setAttribute("position", new THREE.BufferAttribute(dustPos, 3));
+  dustGeometry.setAttribute("aPhase", new THREE.BufferAttribute(Float32Array.from(dustSeeds, (d) => d.ph / 6.28), 1)); dustGeometry.boundingSphere = new THREE.Sphere(new THREE.Vector3(), 1e5);
+  const dustMaterial = new THREE.ShaderMaterial({ vertexShader: DUST_VERTEX, fragmentShader: DUST_FRAGMENT, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, uniforms: { uTime: timeU, uSize: { value: mobile ? 0.11 : 0.09 }, uScale: { value: 400 } } });
   disposables.push(dustGeometry, dustMaterial);
   const dust = new THREE.Points(dustGeometry, dustMaterial); dust.frustumCulled = false; if (dustCount) scene.add(dust);
   const updateDust = (time: number) => {
     const base = sCur - 6;
     for (let i = 0; i < dustCount; i += 1) {
       const d = dustSeeds[i];
-      const along = d.s + time * d.spd * 0.6;
+      const along = d.s + time * d.spd;
       const s = base + (((along - base) % DUST_WINDOW) + DUST_WINDOW) % DUST_WINDOW;
       const p = layout.pointAt(s); const rx = Math.cos(p.h); const rz = Math.sin(p.h);
-      const lat = d.lat + Math.sin(time * 0.37 + d.ph) * d.amp;
-      dustPos[i * 3] = p.x + rx * lat; dustPos[i * 3 + 1] = d.y + Math.sin(time * 0.5 + d.ph) * d.amp * 0.6; dustPos[i * 3 + 2] = p.z + rz * lat;
+      const lat = d.lat + Math.sin(time * 0.21 + d.ph) * d.amp;
+      dustPos[i * 3] = p.x + rx * lat; dustPos[i * 3 + 1] = d.y + Math.sin(time * 0.33 + d.ph * 2) * d.amp * 0.7; dustPos[i * 3 + 2] = p.z + rz * lat;
     }
     dustGeometry.attributes.position.needsUpdate = true;
   };
@@ -272,9 +320,10 @@ export function createFlowGallery(options: EngineOptions): FlowGalleryController
         c.width = Math.round(img.naturalWidth * k); c.height = Math.round(img.naturalHeight * k);
         c.getContext("2d")?.drawImage(img, 0, 0, c.width, c.height); source = c;
       }
-      const texture = new THREE.Texture(source as HTMLImageElement); texture.colorSpace = THREE.SRGBColorSpace;
+      const texture = new THREE.Texture(source as HTMLImageElement); texture.colorSpace = THREE.NoColorSpace; // shader writes raw sRGB, so skip hardware decode
       texture.anisotropy = Math.min(4, renderer.capabilities.getMaxAnisotropy()); texture.needsUpdate = true;
-      p.texture = texture; p.material.map = texture; p.material.color.setScalar(0); p.material.needsUpdate = true; p.fade = 0;
+      p.texture = texture; p.material.uniforms.uTex.value = texture; p.material.uniforms.uTexRes.value.set(img.naturalWidth, img.naturalHeight); p.material.uniforms.uHas.value = 1; p.fade = 0;
+      if (swatches?.length) { const top = swatches.reduce((best, sw) => (sw.weight * (0.3 + Math.max(...sw.rgb) - Math.min(...sw.rgb)) > best.weight * (0.3 + Math.max(...best.rgb) - Math.min(...best.rgb)) ? sw : best), swatches[0]); p.glow.set(top.rgb[0] * 0.7 + 0.3, top.rgb[1] * 0.7 + 0.25, top.rgb[2] * 0.7 + 0.15); }
       p.aspect = img.naturalWidth / Math.max(1, img.naturalHeight); fit(p);
       p.state = "loaded";
     } catch { p.state = "failed"; } finally { inflight -= 1; pump(); }
@@ -286,7 +335,7 @@ export function createFlowGallery(options: EngineOptions): FlowGalleryController
     }
   };
   const releaseTexture = (p: Painting) => {
-    p.texture?.dispose(); p.texture = null; p.material.map = null; p.material.color.setHex(0x3a342c); p.material.needsUpdate = true; p.state = "idle"; p.fade = 0;
+    p.texture?.dispose(); p.texture = null; p.material.uniforms.uTex.value = null; p.material.uniforms.uHas.value = 0; p.state = "idle"; p.fade = 0;
   };
   const maintain = (wing: number) => {
     paintings.forEach((p) => {
@@ -298,17 +347,14 @@ export function createFlowGallery(options: EngineOptions): FlowGalleryController
   };
 
   // ---- navigation ---------------------------------------------------------------------------
-  let sCur = 0; let sTarget = 0; let interactive = true; let lastInput = performance.now(); let snapped = true;
+  let sCur = 0; let sTarget = 0; let interactive = true; let viewing = -1;
   const lookCur = new THREE.Vector3(); let lookInit = false;
   const stops = layout.hangings.map((h) => h.s);
-  const touchInput = () => { lastInput = performance.now(); snapped = false; };
   const step = (dir: 1 | -1) => {
-    touchInput();
     if (dir > 0) { const next = stops.find((s) => s > sTarget + 0.35); sTarget = next ?? layout.length - 1.5; }
     else { const before = [...stops].reverse().find((s) => s < sTarget - 0.35); sTarget = before ?? 0; }
-    snapped = true;
   };
-  const nudge = (ds: number) => { touchInput(); sTarget = clamp(clamp(sTarget + ds, 0, layout.length - 0.5), sCur - 14, sCur + 14); };
+  const nudge = (ds: number) => { sTarget = clamp(clamp(sTarget + ds, 0, layout.length - 0.5), sCur - 14, sCur + 14); };
   const onWheel = (event: WheelEvent) => {
     if (!interactive || (event.target as HTMLElement | null)?.closest("[data-cf-overlay]")) return;
     event.preventDefault();
@@ -375,6 +421,8 @@ export function createFlowGallery(options: EngineOptions): FlowGalleryController
   const resize = () => {
     const w = Math.max(1, root.clientWidth); const h = Math.max(1, root.clientHeight);
     renderer.setSize(w, h, false); camera.aspect = w / h; camera.fov = camera.aspect < 1 ? 78 : 58; camera.updateProjectionMatrix();
+    if (reflector) reflector.getRenderTarget().setSize(Math.max(2, Math.floor(w * reflectionScale())), Math.max(2, Math.floor(h * reflectionScale())));
+    dustMaterial.uniforms.uScale.value = (h * renderer.getPixelRatio()) / 2;
   };
   const observer = new ResizeObserver(resize); observer.observe(root); cleanups.push(() => observer.disconnect()); resize();
   const onLost = (event: Event) => { event.preventDefault(); onFail(new Error("WebGL context lost")); };
@@ -382,6 +430,8 @@ export function createFlowGallery(options: EngineOptions): FlowGalleryController
 
   // ---- frame loop ---------------------------------------------------------------------------
   let last = performance.now(); let ratio = Math.min(window.devicePixelRatio || 1, maxRatio); let frames = 0; let frameTime = 0; let throttled = false; let maintainClock = 0; let lastWing = -1; let lastFocus = -2; let reported = false; let elapsed = 0;
+  let lowPower = false; let prevS = 0; let walk = 0; const waterTint = new THREE.Vector3();
+  const nearestFour = () => { const idx = layout.hangings.map((h, i) => [Math.abs(h.s - sCur), i] as const).sort((a, b) => a[0] - b[0]).slice(0, 4).map((e) => e[1]); while (idx.length < 4) idx.push(idx[0] ?? 0); return idx; };
   const ahead = new THREE.Vector3(); const paintPos = new THREE.Vector3(); const camPos = new THREE.Vector3();
   const nearestHanging = () => { let best = -1; let bd = Infinity; layout.hangings.forEach((h, i) => { const d = Math.abs(h.s - sCur); if (d < bd) { bd = d; best = i; } }); return { index: best, dist: bd }; };
 
@@ -389,11 +439,6 @@ export function createFlowGallery(options: EngineOptions): FlowGalleryController
     raf = requestAnimationFrame(frame);
     if (disposed || document.hidden) { last = now; return; }
     const dt = Math.min(0.05, (now - last) / 1000); last = now; elapsed += dt;
-    // idle: settle gently on the nearest painting
-    if (!snapped && interactive && !drag && now - lastInput > 900) {
-      snapped = true; let best = -1; let bd = Infinity; stops.forEach((st) => { const d = Math.abs(st - sTarget); if (d < bd) { bd = d; best = st; } });
-      if (best >= 0 && bd < 1.6) sTarget = best;
-    }
     sCur += (sTarget - sCur) * (1 - Math.exp(-dt * (reducedMotion ? 16 : 4.2)));
     if (Math.abs(sTarget - sCur) < 0.0005) sCur = sTarget;
 
@@ -410,25 +455,45 @@ export function createFlowGallery(options: EngineOptions): FlowGalleryController
     const rate = 1 - Math.exp(-dt * 1.4);
     [wing, nb].forEach((i) => shown[i].forEach((v, c) => v.lerp(new THREE.Vector3(...target[i][c]), rate)));
     const u = surfaceMaterial.uniforms;
-    u.uA.value = shown[wing]; u.uB.value = shown[nb]; u.uSB.value = boundary; u.uDir.value = dir; u.uTime.value = elapsed;
+    u.uA.value = shown[wing]; u.uB.value = shown[nb]; u.uSB.value = boundary; u.uDir.value = dir;
 
-    // paintings: fade in once loaded, soft shimmer on hover; halos brighten as you approach
+    // paintings: live flow while walking (eases to still when viewed / far / low power), shimmer on hover, halos on approach
     paintings.forEach((p, i) => {
       p.hover += ((i === hoverIndex ? 1 : 0) - p.hover) * (1 - Math.exp(-dt * 7));
-      if (p.state === "loaded") { if (p.fade < 1) p.fade = Math.min(1, p.fade + dt * 1.4); p.material.color.setScalar(p.fade * (1 + 0.07 * p.hover)); }
-      const prox = 1 - smoothstep(1.2, 6.5, Math.abs(sCur - p.hang.s));
+      const dist = Math.abs(sCur - p.hang.s);
+      const wantAmp = reducedMotion || i === viewing || dist > (lowPower ? 7 : 15) ? 0 : PAINTING_FLOW_AMPLITUDE;
+      p.amp += (wantAmp - p.amp) * (1 - Math.exp(-dt * 2.6));
+      if (p.state === "loaded" && p.fade < 1) p.fade = Math.min(1, p.fade + dt * 1.4);
+      const pu = p.material.uniforms; pu.uFade.value = p.fade; pu.uBright.value = 1 + 0.07 * p.hover; pu.uAmp.value = p.amp < 0.003 ? 0 : p.amp;
+      const prox = 1 - smoothstep(1.2, 6.5, dist);
       const shimmer = reducedMotion ? 0 : 0.035 * Math.sin(elapsed * 1.3 + i * 1.7) + 0.12 * p.hover * (0.6 + 0.4 * Math.sin(elapsed * 5 + i));
       (p.halo.material as THREE.MeshBasicMaterial).opacity = clamp(0.26 + 0.5 * prox + 0.2 * p.hover + shimmer, 0, 1);
+    });
+    timeU.value = elapsed;
+    // water: tint follows the wing palettes, ripples spread from the viewer, nearest paintings glow in the fake reflection
+    const mCam = smoothstep(-3.4, 3.4, (sCur - boundary) * dir);
+    waterTint.set(0, 0, 0).addScaledVector(shown[wing][1], 1 - mCam).addScaledVector(shown[nb][1], mCam).multiplyScalar(0.8);
+    const speed = clamp(Math.abs(sCur - prevS) / Math.max(dt, 0.001) / 2.4, 0, 1); walk += (speed - walk) * (1 - Math.exp(-dt * 3)); prevS = sCur;
+    const near4 = nearestFour();
+    waterMats().forEach((mat) => {
+      const wu = mat.uniforms; wu.uWalk.value = reducedMotion ? 0 : walk; (wu.uViewer.value as THREE.Vector2).set(camera.position.x, -camera.position.z); (wu.uTint.value as THREE.Vector3).copy(waterTint);
+      near4.forEach((idx, k) => {
+        const h = layout.hangings[idx]; const wp = layout.wallPoint(h.s, h.side, 0.5);
+        (wu.uGlow.value as THREE.Vector3[])[k].set(wp.x, -wp.z, 0.35 + 0.65 * (1 - smoothstep(1.5, 8, Math.abs(sCur - h.s))));
+        (wu.uGlowCol.value as THREE.Vector3[])[k].copy(paintings[idx].glow);
+      });
     });
     if (dustCount) updateDust(reducedMotion ? 0 : elapsed);
     if (!reducedMotion) labelMeshes.forEach((m, i) => { m.position.y = 3.05 + Math.sin(elapsed * 0.6 + i) * 0.04; });
 
-    // adaptive quality: if the device cannot hold ~35fps, trade resolution first, then dust
+    // adaptive quality: if the device cannot hold ~35fps, drop the planar reflection first, then resolution, then starlight
     frames += 1; frameTime += dt;
     if (frames >= 90) {
       const avg = frameTime / frames; frames = 0; frameTime = 0;
       if (elapsed > 4 && avg > 0.029) {
-        if (ratio > 0.75) { ratio = Math.max(0.75, ratio * 0.85); renderer.setPixelRatio(ratio); resize(); }
+        lowPower = true;
+        if (reflector?.visible) { reflector.visible = false; fakeFloor.visible = true; }
+        else if (ratio > 0.75) { ratio = Math.max(0.75, ratio * 0.85); renderer.setPixelRatio(ratio); resize(); }
         else if (!throttled && dustCount) { throttled = true; dustGeometry.setDrawRange(0, Math.floor(dustCount * 0.35)); }
       }
     }
@@ -457,9 +522,10 @@ export function createFlowGallery(options: EngineOptions): FlowGalleryController
 
   return {
     step,
-    goToWing: (i) => { touchInput(); const wing = layout.wings[clamp(i, 0, layout.wings.length - 1)]; sTarget = wing.firstStop - 1.2; snapped = true; },
-    goToStart: () => { touchInput(); sTarget = 0; snapped = true; },
-    goToEnd: () => { touchInput(); sTarget = layout.length - 1.5; snapped = true; },
+    goToWing: (i) => { const wing = layout.wings[clamp(i, 0, layout.wings.length - 1)]; sTarget = wing.firstStop - 1.2; },
+    goToStart: () => { sTarget = 0; },
+    goToEnd: () => { sTarget = layout.length - 1.5; },
+    setViewing: (index) => { viewing = index; },
     setInteractive: (on) => { interactive = on; if (!on) { drag = null; setHover(-1, 0, 0); } },
     dispose: () => {
       disposed = true; cancelAnimationFrame(raf); cleanups.splice(0).forEach((c) => c());

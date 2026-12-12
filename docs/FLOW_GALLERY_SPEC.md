@@ -37,3 +37,13 @@ unchanged, for a formal view. The choice is remembered.
 
 ## Delivery
 Two increments on branch `feat/flow-gallery`: (A) corridor + bends + flowing palette surfaces + static paintings + toggle; (B) movement polish, Look closer overlay, particles/halos, guardrails. Push after each; report what to look at on the preview.
+
+## v2 concept (increment C, owner-approved 2026-12-12)
+- **Gestures**: wheel/trackpad and swipe/drag only move continuously along the path (no auto-steps, no idle snap). A painting opens in Look closer only by hover + click (tap on touch; a drag beyond ~7px never counts as a tap). Arrow keys and the ‹ › buttons remain optional next-painting shortcuts. Every work stays reachable via the hidden screen-reader list and Grid.
+- **Paintings live while walking, still when viewed**: wall paintings carry a gentle flow (omma-v3 painting-flow technique per artwork texture, small amplitude). They ease to still when their Look closer overlay opens (the overlay always shows the true still image), and when far away or under low power.
+- **Walls and ceiling = living cosmos**: slow domain-warped nebula plus sparse twinkling stars, tinted by the current/next wing palette (existing crossfade). Dark and calm. Fairy dust becomes warm, slow, firefly-like starlight with occasional twinkles.
+- **Chroma streaks**: soft translucent iridescent ribbons (oil-on-water / aurora) drift through the nebula and the water (and its reflection). Hues come from the wing palette plus a slow spectrum shift.
+- **Floor = water**: slow drift and soft ripples that spread from the viewer as they walk. Desktop: planar reflection (three Reflector, half resolution) distorted by ripples. Phone / low-power / after the perf governor trips: a cheap fake reflection (palette-tinted glossy water with painting glow colours, no second scene render). Reflection stays mild and toned.
+- **Reduced motion**: still starfield and streaks, calm still water, still paintings, no dust.
+- **Tuning** (`components/flow-gallery/tuning.ts`): `WATER_REFLECTION_INTENSITY` (0.42), `WATER_RIPPLE_STRENGTH` (1), `WATER_REFLECTION_RESOLUTION` (0.5), `PAINTING_FLOW_AMPLITUDE` (1), `STAR_DENSITY` (0.11), `NEBULA_INTENSITY` (0.62), `CHROMA_STREAK_INTENSITY` (0.5), `CHROMA_STREAK_SPEED` (1).
+- **Governor order**: drop planar reflection, then pixel ratio (floor 0.75), then starlight count; painting flow radius shrinks under low power.
