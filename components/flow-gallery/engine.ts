@@ -15,6 +15,8 @@ export type EngineOptions = {
   mobile: boolean;
   reducedMotion: boolean;
   onState: (state: EngineState) => void;
+  onHover: (hover: { index: number; x: number; y: number } | null) => void;
+  onOpen: (index: number) => void;
   onReady: () => void;
   onFail: (error: unknown) => void;
 };
@@ -25,6 +27,7 @@ export type FlowGalleryController = {
   goToWing: (wing: number) => void;
   goToStart: () => void;
   goToEnd: () => void;
+  setInteractive: (on: boolean) => void;
 };
 
 const FOG_HEX = 0x0b0a0c;
@@ -44,6 +47,7 @@ type Painting = {
   texture: THREE.Texture | null;
   state: "idle" | "queued" | "loading" | "loaded" | "failed";
   fade: number;
+  hover: number;
   hasImage: boolean;
 };
 
@@ -141,7 +145,7 @@ function loadImage(url: string) {
 }
 
 export function createFlowGallery(options: EngineOptions): FlowGalleryController {
-  const { canvas, root, layout, mobile, reducedMotion, onState, onReady, onFail } = options;
+  const { canvas, root, layout, mobile, reducedMotion, onState, onHover, onOpen, onReady, onFail } = options;
   const hw = CORRIDOR.halfWidth;
   const disposables: Array<{ dispose: () => void }> = [];
   const cleanups: Array<() => void> = [];
@@ -198,7 +202,7 @@ export function createFlowGallery(options: EngineOptions): FlowGalleryController
     const w = hang.work;
     const aspect = w.width && w.height ? clamp(w.width / w.height, 0.4, 2.6) : 0.8;
     const cm = lengthInCm(w);
-    const painting: Painting = { hang, aspect, baseHeight: cm ? clamp(0.88 + cm / 400, 0.9, 1.1) * 1.45 : 1.45, frame, art, halo, material, texture: null, state: "idle", fade: 0, hasImage: Boolean(w.images[0]?.storage_path) };
+    const painting: Painting = { hang, aspect, baseHeight: cm ? clamp(0.88 + cm / 400, 0.9, 1.1) * 1.45 : 1.45, frame, art, halo, material, texture: null, state: "idle", fade: 0, hover: 0, hasImage: Boolean(w.images[0]?.storage_path) };
     fit(painting);
     if (!painting.hasImage) painting.state = "failed";
     return painting;
@@ -220,6 +224,28 @@ export function createFlowGallery(options: EngineOptions): FlowGalleryController
       scene.add(mesh); labelMeshes.push(mesh);
     });
   });
+
+  // ---- fairy dust ---------------------------------------------------------------------------
+  const DUST_WINDOW = 34;
+  const dustCount = reducedMotion ? 0 : mobile ? 90 : 220;
+  const dustPos = new Float32Array(dustCount * 3);
+  const dustSeeds = Array.from({ length: dustCount }, () => ({ s: Math.random() * DUST_WINDOW, lat: (Math.random() * 2 - 1) * (hw - 0.3), y: 0.3 + Math.random() * (CORRIDOR.height - 0.7), spd: 0.2 + Math.random() * 0.35, ph: Math.random() * 6.28, amp: 0.08 + Math.random() * 0.22 }));
+  const dustGeometry = new THREE.BufferGeometry(); dustGeometry.setAttribute("position", new THREE.BufferAttribute(dustPos, 3)); dustGeometry.boundingSphere = new THREE.Sphere(new THREE.Vector3(), 1e5);
+  const dustMaterial = new THREE.PointsMaterial({ map: haloTexture, color: 0xffe6b8, size: mobile ? 0.085 : 0.07, sizeAttenuation: true, transparent: true, opacity: 0.85, blending: THREE.AdditiveBlending, depthWrite: false });
+  disposables.push(dustGeometry, dustMaterial);
+  const dust = new THREE.Points(dustGeometry, dustMaterial); dust.frustumCulled = false; if (dustCount) scene.add(dust);
+  const updateDust = (time: number) => {
+    const base = sCur - 6;
+    for (let i = 0; i < dustCount; i += 1) {
+      const d = dustSeeds[i];
+      const along = d.s + time * d.spd * 0.6;
+      const s = base + (((along - base) % DUST_WINDOW) + DUST_WINDOW) % DUST_WINDOW;
+      const p = layout.pointAt(s); const rx = Math.cos(p.h); const rz = Math.sin(p.h);
+      const lat = d.lat + Math.sin(time * 0.37 + d.ph) * d.amp;
+      dustPos[i * 3] = p.x + rx * lat; dustPos[i * 3 + 1] = d.y + Math.sin(time * 0.5 + d.ph) * d.amp * 0.6; dustPos[i * 3 + 2] = p.z + rz * lat;
+    }
+    dustGeometry.attributes.position.needsUpdate = true;
+  };
 
   // ---- texture loading by proximity ---------------------------------------------------------
   const queue: Painting[] = []; let inflight = 0;
@@ -272,33 +298,78 @@ export function createFlowGallery(options: EngineOptions): FlowGalleryController
   };
 
   // ---- navigation ---------------------------------------------------------------------------
-  let sCur = 0; let sTarget = 0;
+  let sCur = 0; let sTarget = 0; let interactive = true; let lastInput = performance.now(); let snapped = true;
   const lookCur = new THREE.Vector3(); let lookInit = false;
   const stops = layout.hangings.map((h) => h.s);
+  const touchInput = () => { lastInput = performance.now(); snapped = false; };
   const step = (dir: 1 | -1) => {
+    touchInput();
     if (dir > 0) { const next = stops.find((s) => s > sTarget + 0.35); sTarget = next ?? layout.length - 1.5; }
     else { const before = [...stops].reverse().find((s) => s < sTarget - 0.35); sTarget = before ?? 0; }
+    snapped = true;
   };
-  const nudge = (ds: number) => { sTarget = clamp(sTarget + ds, 0, layout.length - 0.5); sTarget = clamp(sTarget, sCur - 14, sCur + 14); };
+  const nudge = (ds: number) => { touchInput(); sTarget = clamp(clamp(sTarget + ds, 0, layout.length - 0.5), sCur - 14, sCur + 14); };
   const onWheel = (event: WheelEvent) => {
-    if ((event.target as HTMLElement | null)?.closest("[data-cf-overlay]")) return;
+    if (!interactive || (event.target as HTMLElement | null)?.closest("[data-cf-overlay]")) return;
     event.preventDefault();
     const unit = event.deltaMode === 1 ? 24 : event.deltaMode === 2 ? 400 : 1;
     const delta = clamp((Math.abs(event.deltaY) > Math.abs(event.deltaX) ? event.deltaY : event.deltaX) * unit, -160, 160);
     nudge(delta * 0.011);
   };
-  let drag: { id: number; x: number; y: number; moved: boolean } | null = null;
-  const onDown = (event: PointerEvent) => { if (event.button !== 0 || (event.target as HTMLElement).closest("button, a, [data-cf-overlay]")) return; drag = { id: event.pointerId, x: event.clientX, y: event.clientY, moved: false }; };
+
+  const arts = paintings.map((p) => p.art);
+  const ray = new THREE.Raycaster(); const ndc = new THREE.Vector2();
+  // The first thing under the pointer; paintings only count when nothing (a wall around a bend) is in front.
+  const pick = (cx: number, cy: number) => {
+    const rect = root.getBoundingClientRect(); if (!rect.width || !rect.height) return -1;
+    ndc.set(((cx - rect.left) / rect.width) * 2 - 1, -((cy - rect.top) / rect.height) * 2 + 1);
+    camera.updateMatrixWorld(); ray.setFromCamera(ndc, camera); ray.far = 14;
+    const hit = ray.intersectObjects([surfaces, ...arts], false)[0];
+    return hit ? arts.indexOf(hit.object as THREE.Mesh) : -1;
+  };
+
+  let drag: { id: number; sx: number; sy: number; x: number; y: number; t: number; v: number; moved: boolean } | null = null;
+  let hoverIndex = -1; let hoverX = 0; let hoverY = 0; let lastPick = 0;
+  const mouse = { x: 0, y: 0, on: false };
+  const setHover = (index: number, x: number, y: number) => {
+    if (index === hoverIndex && Math.abs(x - hoverX) < 2 && Math.abs(y - hoverY) < 2) return;
+    if (index !== hoverIndex) root.style.cursor = index >= 0 ? "pointer" : "";
+    hoverIndex = index; hoverX = x; hoverY = y;
+    onHover(index >= 0 ? { index, x: x - root.getBoundingClientRect().left, y: y - root.getBoundingClientRect().top } : null);
+  };
+  const onDown = (event: PointerEvent) => {
+    if (!interactive || event.button !== 0 || (event.target as HTMLElement).closest("button, a, [data-cf-overlay]")) return;
+    drag = { id: event.pointerId, sx: event.clientX, sy: event.clientY, x: event.clientX, y: event.clientY, t: performance.now(), v: 0, moved: false };
+  };
   const onMove = (event: PointerEvent) => {
+    if (!interactive) return;
+    if (event.pointerType === "mouse" && !drag) {
+      const rect = root.getBoundingClientRect();
+      mouse.x = ((event.clientX - rect.left) / Math.max(1, rect.width)) * 2 - 1; mouse.y = ((event.clientY - rect.top) / Math.max(1, rect.height)) * 2 - 1; mouse.on = true;
+      const now = performance.now();
+      if (now - lastPick > 70 && !(event.target as HTMLElement).closest("button, a, [data-cf-overlay]")) { lastPick = now; setHover(pick(event.clientX, event.clientY), event.clientX, event.clientY); }
+      return;
+    }
     if (!drag || drag.id !== event.pointerId) return;
     const dx = event.clientX - drag.x; const dy = event.clientY - drag.y; drag.x = event.clientX; drag.y = event.clientY;
-    if (!drag.moved && Math.hypot(dx, dy) < 1) return; drag.moved = true;
-    nudge(-(Math.abs(dy) > Math.abs(dx) ? dy : dx) * 0.016);
+    if (!drag.moved && Math.hypot(event.clientX - drag.sx, event.clientY - drag.sy) < 7) return;
+    if (!drag.moved) { drag.moved = true; setHover(-1, 0, 0); }
+    const now = performance.now(); const ds = -(Math.abs(dy) > Math.abs(dx) ? dy : dx) * 0.016;
+    drag.v = drag.v * 0.6 + (ds / Math.max(0.008, (now - drag.t) / 1000)) * 0.4; drag.t = now;
+    nudge(ds);
   };
-  const onUp = (event: PointerEvent) => { if (drag?.id === event.pointerId) drag = null; };
+  const onUp = (event: PointerEvent) => {
+    if (!drag || drag.id !== event.pointerId) return;
+    const finished = drag; drag = null;
+    if (!interactive) return;
+    if (!finished.moved) { const index = pick(event.clientX, event.clientY); if (index >= 0) onOpen(index); return; }
+    if (!reducedMotion && Math.abs(finished.v) > 0.6 && performance.now() - finished.t < 90) nudge(clamp(finished.v * 0.38, -6, 6)); // swipe inertia
+  };
+  const onLeave = () => { mouse.on = false; setHover(-1, 0, 0); };
   root.addEventListener("wheel", onWheel, { passive: false });
-  root.addEventListener("pointerdown", onDown); window.addEventListener("pointermove", onMove); window.addEventListener("pointerup", onUp); window.addEventListener("pointercancel", onUp);
-  cleanups.push(() => { root.removeEventListener("wheel", onWheel); root.removeEventListener("pointerdown", onDown); window.removeEventListener("pointermove", onMove); window.removeEventListener("pointerup", onUp); window.removeEventListener("pointercancel", onUp); });
+  root.addEventListener("pointerdown", onDown); root.addEventListener("pointerleave", onLeave);
+  window.addEventListener("pointermove", onMove); window.addEventListener("pointerup", onUp); window.addEventListener("pointercancel", onUp);
+  cleanups.push(() => { root.removeEventListener("wheel", onWheel); root.removeEventListener("pointerdown", onDown); root.removeEventListener("pointerleave", onLeave); window.removeEventListener("pointermove", onMove); window.removeEventListener("pointerup", onUp); window.removeEventListener("pointercancel", onUp); root.style.cursor = ""; });
 
   // ---- resize / context loss ----------------------------------------------------------------
   const resize = () => {
@@ -310,7 +381,7 @@ export function createFlowGallery(options: EngineOptions): FlowGalleryController
   canvas.addEventListener("webglcontextlost", onLost); cleanups.push(() => canvas.removeEventListener("webglcontextlost", onLost));
 
   // ---- frame loop ---------------------------------------------------------------------------
-  let last = performance.now(); let maintainClock = 0; let lastWing = -1; let lastFocus = -2; let reported = false; let elapsed = 0;
+  let last = performance.now(); let ratio = Math.min(window.devicePixelRatio || 1, maxRatio); let frames = 0; let frameTime = 0; let throttled = false; let maintainClock = 0; let lastWing = -1; let lastFocus = -2; let reported = false; let elapsed = 0;
   const ahead = new THREE.Vector3(); const paintPos = new THREE.Vector3(); const camPos = new THREE.Vector3();
   const nearestHanging = () => { let best = -1; let bd = Infinity; layout.hangings.forEach((h, i) => { const d = Math.abs(h.s - sCur); if (d < bd) { bd = d; best = i; } }); return { index: best, dist: bd }; };
 
@@ -318,6 +389,11 @@ export function createFlowGallery(options: EngineOptions): FlowGalleryController
     raf = requestAnimationFrame(frame);
     if (disposed || document.hidden) { last = now; return; }
     const dt = Math.min(0.05, (now - last) / 1000); last = now; elapsed += dt;
+    // idle: settle gently on the nearest painting
+    if (!snapped && interactive && !drag && now - lastInput > 900) {
+      snapped = true; let best = -1; let bd = Infinity; stops.forEach((st) => { const d = Math.abs(st - sTarget); if (d < bd) { bd = d; best = st; } });
+      if (best >= 0 && bd < 1.6) sTarget = best;
+    }
     sCur += (sTarget - sCur) * (1 - Math.exp(-dt * (reducedMotion ? 16 : 4.2)));
     if (Math.abs(sTarget - sCur) < 0.0005) sCur = sTarget;
 
@@ -336,8 +412,26 @@ export function createFlowGallery(options: EngineOptions): FlowGalleryController
     const u = surfaceMaterial.uniforms;
     u.uA.value = shown[wing]; u.uB.value = shown[nb]; u.uSB.value = boundary; u.uDir.value = dir; u.uTime.value = elapsed;
 
-    // painting fade-in
-    paintings.forEach((p) => { if (p.state === "loaded" && p.fade < 1) { p.fade = Math.min(1, p.fade + dt * 1.4); p.material.color.setScalar(p.fade); } });
+    // paintings: fade in once loaded, soft shimmer on hover; halos brighten as you approach
+    paintings.forEach((p, i) => {
+      p.hover += ((i === hoverIndex ? 1 : 0) - p.hover) * (1 - Math.exp(-dt * 7));
+      if (p.state === "loaded") { if (p.fade < 1) p.fade = Math.min(1, p.fade + dt * 1.4); p.material.color.setScalar(p.fade * (1 + 0.07 * p.hover)); }
+      const prox = 1 - smoothstep(1.2, 6.5, Math.abs(sCur - p.hang.s));
+      const shimmer = reducedMotion ? 0 : 0.035 * Math.sin(elapsed * 1.3 + i * 1.7) + 0.12 * p.hover * (0.6 + 0.4 * Math.sin(elapsed * 5 + i));
+      (p.halo.material as THREE.MeshBasicMaterial).opacity = clamp(0.26 + 0.5 * prox + 0.2 * p.hover + shimmer, 0, 1);
+    });
+    if (dustCount) updateDust(reducedMotion ? 0 : elapsed);
+    if (!reducedMotion) labelMeshes.forEach((m, i) => { m.position.y = 3.05 + Math.sin(elapsed * 0.6 + i) * 0.04; });
+
+    // adaptive quality: if the device cannot hold ~35fps, trade resolution first, then dust
+    frames += 1; frameTime += dt;
+    if (frames >= 90) {
+      const avg = frameTime / frames; frames = 0; frameTime = 0;
+      if (elapsed > 4 && avg > 0.029) {
+        if (ratio > 0.75) { ratio = Math.max(0.75, ratio * 0.85); renderer.setPixelRatio(ratio); resize(); }
+        else if (!throttled && dustCount) { throttled = true; dustGeometry.setDrawRange(0, Math.floor(dustCount * 0.35)); }
+      }
+    }
 
     // camera: follow the path, turn toward the painting being passed
     const p0 = layout.pointAt(sCur); const p1 = layout.pointAt(sCur + 3.4);
@@ -352,6 +446,7 @@ export function createFlowGallery(options: EngineOptions): FlowGalleryController
       camPos.set(p0.x - h.side * rx * weight * 0.38, CORRIDOR.eye, p0.z - h.side * rz * weight * 0.38);
     } else camPos.set(p0.x, CORRIDOR.eye, p0.z);
     camera.position.copy(camPos);
+    if (mouse.on && !reducedMotion && interactive) { const rx = Math.cos(p0.h); const rz = Math.sin(p0.h); ahead.x += rx * mouse.x * 0.55; ahead.z += rz * mouse.x * 0.55; ahead.y -= mouse.y * 0.2; }
     if (!lookInit) { lookCur.copy(ahead); lookInit = true; } else lookCur.lerp(ahead, 1 - Math.exp(-dt * (reducedMotion ? 20 : 6)));
     camera.lookAt(lookCur);
     renderer.render(scene, camera);
@@ -362,9 +457,10 @@ export function createFlowGallery(options: EngineOptions): FlowGalleryController
 
   return {
     step,
-    goToWing: (i) => { const wing = layout.wings[clamp(i, 0, layout.wings.length - 1)]; sTarget = wing.firstStop - 1.2; },
-    goToStart: () => { sTarget = 0; },
-    goToEnd: () => { sTarget = layout.length - 1.5; },
+    goToWing: (i) => { touchInput(); const wing = layout.wings[clamp(i, 0, layout.wings.length - 1)]; sTarget = wing.firstStop - 1.2; snapped = true; },
+    goToStart: () => { touchInput(); sTarget = 0; snapped = true; },
+    goToEnd: () => { touchInput(); sTarget = layout.length - 1.5; snapped = true; },
+    setInteractive: (on) => { interactive = on; if (!on) { drag = null; setHover(-1, 0, 0); } },
     dispose: () => {
       disposed = true; cancelAnimationFrame(raf); cleanups.splice(0).forEach((c) => c());
       paintings.forEach((p) => p.texture?.dispose());

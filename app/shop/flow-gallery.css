@@ -55,3 +55,33 @@ html.cf-gallery-active, html.cf-gallery-active body { overflow: hidden; }
 @media (prefers-reduced-motion: reduce) {
   .cf-fg-canvas { transition: none; }
 }
+
+.cf-fg:focus { outline: none; }
+.cf-fg-pill { position: absolute; z-index: 3; padding: 8px 14px; transform: translate(-50%, -150%); border: 1px solid rgba(231, 206, 150, .6); border-radius: 999px; background: rgba(14, 11, 9, .7); color: #f7ecd6; font-size: 10px; letter-spacing: .22em; pointer-events: none; text-transform: uppercase; white-space: nowrap; }
+.cf-fg-closer { padding: 9px 20px; border: 1px solid rgba(231, 206, 150, .65); border-radius: 999px; background: rgba(14, 11, 9, .55); color: #f7ecd6; cursor: pointer; font: 400 11px/1 "Jost", system-ui, sans-serif; letter-spacing: .22em; text-transform: uppercase; transition: background .2s ease, color .2s ease; }
+.cf-fg-closer:hover, .cf-fg-closer:focus-visible { background: rgba(231, 206, 150, .92); color: #1a1510; }
+.cf-fg-closer:focus-visible { outline: 2px solid #f7ecd6; outline-offset: 3px; }
+
+.cf-lc-backdrop { position: absolute; z-index: 5; inset: 0; display: grid; place-items: center; padding: 18px; background: rgba(8, 7, 8, .82); animation: cf-lc-fade 200ms ease-out both; touch-action: auto; user-select: text; -webkit-user-select: text; }
+@media (hover: hover) and (min-width: 900px) { .cf-lc-backdrop { backdrop-filter: blur(8px); } }
+.cf-lc { position: relative; display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(280px, .75fr); gap: clamp(20px, 3vw, 44px); width: min(1080px, 100%); max-height: calc(100dvh - 36px); overflow-y: auto; padding: clamp(18px, 3vw, 36px); background: var(--shop-paper, #fbfaf7); color: var(--shop-ink, #171716); box-shadow: 0 30px 90px rgba(0, 0, 0, .5); animation: cf-lc-rise 260ms cubic-bezier(.2, .8, .2, 1) both; }
+.cf-lc-close { position: absolute; z-index: 1; top: 12px; right: 14px; width: 36px; height: 36px; border: 1px solid var(--shop-line, #ded9cf); border-radius: 50%; background: var(--shop-paper, #fbfaf7); color: var(--shop-muted, #77736b); cursor: pointer; font-size: 24px; line-height: 1; }
+.cf-lc-close:hover, .cf-lc-close:focus-visible { border-color: var(--shop-gold, #a6844d); color: var(--shop-ink, #171716); }
+.cf-lc-art { display: grid; place-items: center; min-height: 0; padding: clamp(10px, 2vw, 22px); background: var(--shop-soft, #f1eee7); }
+.cf-lc-art img { display: block; max-width: 100%; max-height: min(72dvh, 760px); object-fit: contain; box-shadow: 0 0 0 7px #2b2118, 0 14px 34px rgba(0, 0, 0, .28); }
+.cf-lc-noimage { display: grid; min-height: 220px; place-items: center; color: var(--shop-muted, #77736b); letter-spacing: .2em; text-transform: uppercase; font-size: 11px; }
+.cf-lc-info { display: flex; flex-direction: column; justify-content: center; gap: 10px; min-width: 0; }
+.cf-lc-eyebrow { color: var(--shop-gold-deep, #765b2d); font-size: 11px; letter-spacing: .2em; text-transform: uppercase; }
+.cf-lc-title { margin: 0; font-family: "Cormorant Garamond", Georgia, serif; font-size: clamp(34px, 4.4vw, 56px); font-weight: 400; letter-spacing: -.02em; line-height: .95; }
+.cf-lc-status { font-size: 12px; letter-spacing: .14em; text-transform: uppercase; color: var(--shop-muted, #77736b); }
+.cf-lc-price { font-size: 18px; }
+.cf-lc-dims { color: var(--shop-muted, #77736b); font-size: 13px; }
+.cf-lc-dims span { margin-right: 8px; letter-spacing: .14em; text-transform: uppercase; font-size: 10px; }
+.cf-lc-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 16px; margin-top: 16px; }
+.cf-lc-view { padding: 12px 22px; border: 1px solid var(--shop-ink, #171716); color: var(--shop-ink, #171716); font-size: 12px; letter-spacing: .18em; text-decoration: none; text-transform: uppercase; }
+.cf-lc-view:hover, .cf-lc-view:focus-visible { background: var(--shop-ink, #171716); color: var(--shop-paper, #fbfaf7); }
+.cf-lc-actions .shop-inquire { margin-top: 0; }
+@keyframes cf-lc-fade { from { opacity: 0; } to { opacity: 1; } }
+@keyframes cf-lc-rise { from { opacity: 0; transform: translateY(14px) scale(.985); } to { opacity: 1; transform: none; } }
+@media (max-width: 820px) { .cf-lc { grid-template-columns: 1fr; } .cf-lc-art img { max-height: 46dvh; } }
+@media (prefers-reduced-motion: reduce) { .cf-lc-backdrop, .cf-lc { animation: none; } }
