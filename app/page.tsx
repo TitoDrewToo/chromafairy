@@ -1,12 +1,12 @@
 import fs from "node:fs";
 import path from "node:path";
 import type { Metadata } from "next";
-import { preload } from "react-dom";
 import HomeClient from "../components/home-client";
 import type { HomeShopPreviewItem } from "../components/home-shop-preview";
 import { absoluteUrl } from "../lib/site";
 import { getArtworkUrl } from "../lib/catalogue";
-import { createClient } from "../lib/supabase/server";
+import { preload } from "react-dom";
+import { createPublicClient } from "../lib/supabase/public";
 import { getLandingPageContent } from "../lib/landing-page";
 import { injectLandingMarkup } from "../lib/landing-page-html";
 
@@ -17,6 +17,10 @@ export const metadata: Metadata = {
   openGraph: { title: "Chroma Fairy", description: "Fluid abstract paintings shaped by water, movement, and nature.", url: absoluteUrl("/"), images: [{ url: absoluteUrl("/fairy-logo-option-v2.png"), alt: "Chroma Fairy" }] },
   twitter: { card: "summary_large_image", title: "Chroma Fairy", description: "Fluid abstract paintings shaped by water, movement, and nature.", images: [absoluteUrl("/fairy-logo-option-v2.png")] },
 };
+
+// Cached for everyone (no cookies or other request data are read) and refreshed every 60 s in the background,
+// or at once when the studio publishes (lib/public-cache.ts). The value must be a literal (statically analysed).
+export const revalidate = 60;
 
 function getHomeSource() {
   const source = fs.readFileSync(path.join(process.cwd(), "index.html"), "utf8");
@@ -37,12 +41,13 @@ export default async function HomePage() {
   preload("/audio/mixkit-small-waves-harbor-rocks-1208-loop.mp3", { as: "audio", type: "audio/mpeg" });
   preload("/assets/paintings/01_IMG_8693.jpg", { as: "image", type: "image/jpeg", fetchPriority: "high" });
   const source = getHomeSource();
-  const [content, shopPreview] = await Promise.all([getLandingPageContent({ publishedOnly: true }), getHomeShopPreview()]);
+  const supabase = createPublicClient();
+  const [content, shopPreview] = await Promise.all([getLandingPageContent({ publishedOnly: true, client: supabase }), getHomeShopPreview()]);
   return <HomeClient {...source} markup={injectLandingMarkup(source.markup, content)} shopPreview={shopPreview} />;
 }
 
 async function getHomeShopPreview(): Promise<HomeShopPreviewItem[]> {
-  const supabase = await createClient();
+  const supabase = createPublicClient();
   if (!supabase) return [];
   const { data: works, error: worksError } = await supabase
     .from("works")

@@ -3,6 +3,7 @@
 import { DragEvent, FormEvent, useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { uploadArtworkImage } from "../app/actions/admin-catalogue";
+import { refreshPublicCatalogue } from "../app/actions/public-cache";
 import type { Series, Work, WorkImage, WorkStatus } from "../lib/supabase/types";
 import { Hint } from "./studio-hint";
 import { createClient } from "../lib/supabase/client";
@@ -181,6 +182,8 @@ export default function WorkForm({ mode, work, images = [], series }: { mode: Fo
     }
     const finalUpdate = await supabase.from("works").update({ status: imageErrors.length ? "draft" : status }).eq("id", workId);
     if (finalUpdate.error) imageErrors.push("status");
+    // the work, its series and images were written from the browser: refresh the cached public pages now
+    await refreshPublicCatalogue().catch(() => undefined);
     setBusy(false);
     if (imageErrors.length) return setError("The work was saved as a draft, but some image changes need attention.");
       router.push("/studio/catalogue"); router.refresh();

@@ -41,9 +41,10 @@ export function defaultLandingPage(): LandingPageContent {
   ] };
 }
 
-export async function getLandingPageContent(options: { publishedOnly?: boolean } = {}): Promise<LandingPageContent> {
+/** `client`: pass the cookie-less public client (lib/supabase/public.ts) when the result is cached for everyone. */
+export async function getLandingPageContent(options: { publishedOnly?: boolean; client?: SupabaseClient<Database> | null } = {}): Promise<LandingPageContent> {
   const fallback = defaultLandingPage();
-  const supabase = await createClient();
+  const supabase = options.client !== undefined ? options.client : await createClient();
   if (!supabase) return fallback;
   const publishedOnly = options.publishedOnly ?? true;
   const sectionQuery = supabase.from("landing_sections").select("*").order("section_key");
