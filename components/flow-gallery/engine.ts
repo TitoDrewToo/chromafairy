@@ -5,7 +5,7 @@ import { getArtworkTransformUrl } from "../../lib/catalogue";
 import { blendPalettes, DEFAULT_PALETTE, extractSwatches, type RGB, type Swatch } from "../../lib/flow-gallery/palette";
 import { CORRIDOR, type Hanging, type Layout } from "../../lib/flow-gallery/layout";
 import { BACKDROP_FRAGMENT, BACKDROP_VERTEX, DUST_FRAGMENT, DUST_VERTEX, PAINTING_FRAGMENT, PAINTING_VERTEX } from "./shaders";
-import { CLOUD_AMOUNT, CLOUD_DRIFT, CLOUD_PARALLAX, CLOUD_SCALE, DUST_LANES, FILAMENT_AMOUNT, FLOOR_DARKNESS, FLOOR_REFLECTION, PAINTING_FLOW_AMPLITUDE, SCROLL_DIRECTION, SKY_BRIGHTNESS, SKY_SATURATION, SPARKLE_STARS, STAR_DENSITY, WARP_ON_WALK, WATER_AGITATION, WATER_RIPPLE_STRENGTH } from "./tuning";
+import { CLOUD_AMOUNT, CLOUD_DRIFT, CLOUD_PARALLAX, CLOUD_SCALE, DUST_LANES, FILAMENT_AMOUNT, FLOOR_DARKNESS, FLOOR_REFLECTION, PAINTING_FLOW_AMPLITUDE, SCROLL_DIRECTION, SKY_BRIGHTNESS, SKY_SATURATION, SPARKLE_STARS, STAR_DENSITY, WALK_RESPONSE, WALK_SENSITIVITY, WARP_ON_WALK, WATER_AGITATION, WATER_RIPPLE_STRENGTH } from "./tuning";
 
 export type EngineState = { wing: number; focus: number };
 
@@ -368,7 +368,7 @@ export function createFlowGallery(options: EngineOptions): FlowGalleryController
     if (dir > 0) sTarget = stops.find((st) => st > sTarget + 0.35) ?? sTarget + 4;
     else sTarget = [...stops].reverse().find((st) => st < sTarget - 0.35) ?? sTarget - 4;
   };
-  const nudge = (ds: number) => { sTarget = clamp(sTarget + ds, sCur - 14, sCur + 14); };
+  const nudge = (ds: number) => { sTarget = clamp(sTarget + ds, sCur - 14 * WALK_SENSITIVITY, sCur + 14 * WALK_SENSITIVITY); };
   const copyNear = (s0: number, ref: number) => s0 + LOOP * Math.round((ref - s0) / LOOP);
   const onWheel = (event: WheelEvent) => {
     if (!interactive || (event.target as HTMLElement | null)?.closest("[data-cf-overlay]")) return;
@@ -376,7 +376,7 @@ export function createFlowGallery(options: EngineOptions): FlowGalleryController
     const unit = event.deltaMode === 1 ? 24 : event.deltaMode === 2 ? 400 : 1;
     const delta = clamp((Math.abs(event.deltaY) > Math.abs(event.deltaX) ? event.deltaY : event.deltaX) * unit, -160, 160);
     if (focusIndex >= 0) leaveFocus();
-    nudge(delta * 0.011 * SCROLL_DIRECTION);
+    nudge(delta * 0.011 * WALK_SENSITIVITY * SCROLL_DIRECTION);
   };
 
   const arts = paintings.flatMap((p) => p.meshes.map((m) => m.art));
@@ -431,7 +431,7 @@ export function createFlowGallery(options: EngineOptions): FlowGalleryController
     const dx = event.clientX - drag.x; const dy = event.clientY - drag.y; drag.x = event.clientX; drag.y = event.clientY;
     if (!drag.moved && Math.hypot(event.clientX - drag.sx, event.clientY - drag.sy) < 7) return;
     if (!drag.moved) { drag.moved = true; setHover(-1, 0, 0); if (focusIndex >= 0) leaveFocus(); }
-    const now = performance.now(); const ds = -(Math.abs(dy) > Math.abs(dx) ? dy : dx) * 0.016 * SCROLL_DIRECTION;
+    const now = performance.now(); const ds = -(Math.abs(dy) > Math.abs(dx) ? dy : dx) * 0.016 * WALK_SENSITIVITY * SCROLL_DIRECTION;
     drag.v = drag.v * 0.6 + (ds / Math.max(0.008, (now - drag.t) / 1000)) * 0.4; drag.t = now;
     nudge(ds);
   };
@@ -475,7 +475,7 @@ export function createFlowGallery(options: EngineOptions): FlowGalleryController
     raf = requestAnimationFrame(frame);
     if (disposed || document.hidden) { last = now; return; }
     const dt = Math.min(0.05, (now - last) / 1000); last = now; elapsed += dt;
-    sCur += (sTarget - sCur) * (1 - Math.exp(-dt * (reducedMotion ? 16 : 4.2)));
+    sCur += (sTarget - sCur) * (1 - Math.exp(-dt * (reducedMotion ? 16 : WALK_RESPONSE)));
     if (Math.abs(sTarget - sCur) < 0.0005) sCur = sTarget;
     // the hall is a loop: wrapping position (and everything tied to it) is invisible because the hall is duplicated past the seam
     for (let guard = 0; guard < 4 && (sCur >= LOOP || sCur < 0); guard += 1) {

@@ -9,6 +9,10 @@ export const PAINTING_FLOW_AMPLITUDE = 1;
 export const WATER_AGITATION = 1;
 /** +1 keeps the current mapping (wheel down / swipe up = deeper). Set to -1 to flip scroll and swipe direction. */
 export const SCROLL_DIRECTION = 1;
+/** How far one scroll or swipe walks (1 = original, 1.6 = default, lighter). Raise if walking still feels heavy. */
+export const WALK_SENSITIVITY = 1.6;
+/** How quickly the camera catches up with your scroll (4.2 = original glide, 6 = default, snappier). */
+export const WALK_RESPONSE = 6;
 /** 0 = faintly tinted water, 1 = pure obsidian black floor. */
 export const FLOOR_DARKNESS = 0.96;
 /** Strength of the procedural mirror on the floor (deep sky and paintings). Raise if not obvious. */
