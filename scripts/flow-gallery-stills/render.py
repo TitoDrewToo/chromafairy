@@ -39,6 +39,7 @@ LOOP = 70.0                                # a typical loop length
 FOG = (0x0B / 255, 0x0A / 255, 0x0C / 255)
 FOG_RANGE = (7.0, 30.0)
 LENGTH = 160.0
+MIRROR_W = float(os.environ.get("FLOWG_MIRROR_W", "1"))  # engine: per-slot reflection weight (crossfaded 0..1)
 FIL_OCT = {"desktop": 5.0, "mobile": 4.0, "low": 3.0}  # engine: filament octaves (the governor drops these first)
 
 
@@ -212,7 +213,7 @@ class Scene:
             a = hg["side"] * (HW - 0.07)
             pcs.append((a * ch + hg["s"] * sh_, a * sh_ - hg["s"] * ch, -hg["side"] * ch, -hg["side"] * sh_)); pss.append((hg["w"], hg["h"], 1.0))
             hg["tex"].use(location=k)
-        uniforms.update({"uPC": pcs, "uPS": pss, "uPHas": [2.0] * 4, "uGlowCol": [(1, 0.85, 0.6)] * 4, "uPT0": 0, "uPT1": 1, "uPT2": 2, "uPT3": 3})
+        uniforms.update({"uPC": pcs, "uPS": pss, "uPHas": [2.0] * 4, "uPW": [MIRROR_W] * 4, "uPT0": 0, "uPT1": 1, "uPT2": 2, "uPT3": 3})
         for k, v in uniforms.items():
             self._set(self.back, k, v)
         mm = np.identity(4, "f4"); mm[:3, 3] = eye

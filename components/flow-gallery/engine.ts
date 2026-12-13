@@ -180,7 +180,7 @@ export function createFlowGallery(options: EngineOptions): FlowGalleryController
   // ---- backdrop: one continuous sky dome + an infinite black water plane (mirror: sky and the nearest paintings) ----
   const mirror = {
     uPC: { value: Array.from({ length: 4 }, () => new THREE.Vector4()) }, uPS: { value: Array.from({ length: 4 }, () => new THREE.Vector3(1, 1, 0)) },
-    uPHas: { value: [0, 0, 0, 0] }, uGlowCol: { value: Array.from({ length: 4 }, () => new THREE.Vector3(1, 0.85, 0.6)) },
+    uPHas: { value: [0, 0, 0, 0] }, uPW: { value: [0, 0, 0, 0] },
     uPT0: { value: null as THREE.Texture | null }, uPT1: { value: null as THREE.Texture | null }, uPT2: { value: null as THREE.Texture | null }, uPT3: { value: null as THREE.Texture | null },
   };
   const floorMaterial = new THREE.ShaderMaterial({
@@ -473,7 +473,27 @@ export function createFlowGallery(options: EngineOptions): FlowGalleryController
   // ---- frame loop ---------------------------------------------------------------------------
   let last = performance.now(); let throttled = false; let maintainClock = 0; let lastWing = -1; let lastFocus = -2; let elapsed = 0; let warm = false;
   let lowPower = false; let prevS = 0; let walk = 0; let warpLevel = 0;
-  const nearestFour = () => { const idx = layout.hangings.map((h, i) => [Math.abs(circ(h.s - sCur)), i] as const).sort((a, b) => a[0] - b[0]).slice(0, 4).map((e) => e[1]); while (idx.length < 4) idx.push(idx[0] ?? 0); return idx; };
+  // floor mirror slots: the shader mirrors 4 paintings. Slots are sticky: a painting keeps its slot while it
+  // fades out (MIRROR_FADE_S), and a newcomer takes a slot only once one is free and fades in, so a reflection
+  // never appears or vanishes at once. A painting reflects only once its texture is loaded (fading in too).
+  const MIRROR_FADE_S = 0.6;
+  const mirrorSlots: Array<{ index: number; w: number }> = [0, 1, 2, 3].map(() => ({ index: -1, w: 0 }));
+  const nearestFour = () => layout.hangings.map((h, i) => [Math.abs(circ(h.s - sCur)), i] as const).sort((a, b) => a[0] - b[0]).slice(0, 4).map((e) => e[1]);
+  const updateMirrorSlots = (dt: number) => {
+    const wanted = nearestFour();
+    const step = reducedMotion ? 1 : dt / MIRROR_FADE_S;
+    mirrorSlots.forEach((slot) => {
+      const p = slot.index >= 0 ? paintings[slot.index] : null;
+      const target = p && wanted.includes(slot.index) && p.state === "loaded" && p.texture ? 1 : 0;
+      slot.w = target > slot.w ? Math.min(target, slot.w + step) : Math.max(target, slot.w - step);
+      if (slot.w === 0 && target === 0) slot.index = -1;
+    });
+    wanted.forEach((index) => {
+      if (mirrorSlots.some((slot) => slot.index === index)) return;
+      const free = mirrorSlots.find((slot) => slot.index < 0);
+      if (free) { free.index = index; free.w = 0; }
+    });
+  };
   const ahead = new THREE.Vector3(); const paintPos = new THREE.Vector3(); const camPos = new THREE.Vector3();
   const nearestHanging = () => { let best = -1; let bd = Infinity; layout.hangings.forEach((h, i) => { const d = Math.abs(circ(h.s - sCur)); if (d < bd) { bd = d; best = i; } }); return { index: best, dist: bd }; };
 
@@ -532,16 +552,21 @@ export function createFlowGallery(options: EngineOptions): FlowGalleryController
     warpU.value = reducedMotion || warpLevel < 0.004 ? 0 : warpLevel * WARP_ON_WALK;
     if (!reducedMotion) warpTU.value += clamp(vel / 2.4, -1.5, 1.5) * dt * 1.6;
     if (!reducedMotion) { waterTimeU.value += dt * (1 + 1.6 * agitU.value * WATER_AGITATION); }
-    // floor mirror: the four nearest paintings are mirrored (their real texture when loaded, else a glow in their colour)
+    // floor mirror: the nearest paintings, crossfaded in and out (see updateMirrorSlots)
     floorMaterial.uniforms.uWalk.value = reducedMotion ? 0 : walk;
     floorMaterial.uniforms.uM.value = smoothstep(-skyUniforms.uSoft.value, skyUniforms.uSoft.value, (sCur - boundary) * dir); // wing palette crossfade at the visitor
-    nearestFour().forEach((idx, k) => {
-      const pp = paintings[idx]; const wp = layout.wallPoint(copyNear(pp.hang.s, sCur), pp.hang.side, 0.07);
-      mirror.uPC.value[k].set(wp.x, wp.z, wp.nx, wp.nz); mirror.uPS.value[k].set(pp.art.scale.x, pp.art.scale.y, 1);
-      const live = pp.state === "loaded" && pp.texture;
-      mirror.uPHas.value[k] = live ? 2 : pp.hasImage ? 1 : 0;
-      mirror.uGlowCol.value[k].copy(pp.glow);
-      (mirror[`uPT${k}` as "uPT0"] as { value: THREE.Texture | null }).value = live ? pp.texture : null;
+    updateMirrorSlots(dt);
+    mirrorSlots.forEach((slot, k) => {
+      const pp = slot.index >= 0 ? paintings[slot.index] : null;
+      const live = Boolean(pp && pp.state === "loaded" && pp.texture);
+      if (pp) {
+        // nearest copy of the hall, recomputed every frame, so the reflection follows the painting across the loop seam
+        const wp = layout.wallPoint(copyNear(pp.hang.s, sCur), pp.hang.side, 0.07);
+        mirror.uPC.value[k].set(wp.x, wp.z, wp.nx, wp.nz); mirror.uPS.value[k].set(pp.art.scale.x, pp.art.scale.y, 1);
+      }
+      mirror.uPHas.value[k] = live ? 2 : 0;
+      mirror.uPW.value[k] = live ? slot.w : 0;
+      (mirror[`uPT${k}` as "uPT0"] as { value: THREE.Texture | null }).value = live && pp ? pp.texture : null;
     });
     if (dustCount) updateDust(reducedMotion ? 0 : elapsed);
     if (!reducedMotion) labelMeshes.forEach((m, i) => { m.position.y = 3.05 + Math.sin(elapsed * 0.6 + i) * 0.04; });

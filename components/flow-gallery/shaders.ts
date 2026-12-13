@@ -235,10 +235,11 @@ const mirrorPaintings = [0, 1, 2, 3].map((i) => /* glsl */ `
     vec2 rel = hit.xz - uPC[${i}].xy;
     vec2 q = vec2(dot(rel, vec2(uPC[${i}].w, -uPC[${i}].z)) / uPS[${i}].x, (hit.y - 1.6) / uPS[${i}].y);
     vec3 tx = texture2D(uPT${i}, clamp(q + 0.5, 0.0, 1.0)).rgb; // sampled outside the branch so mip derivatives stay valid
-    if (tp > 0.0 && tp < tBest && uPHas[${i}] > 0.5 && abs(q.x) < 0.53 && abs(q.y) < 0.53) {
+    // only a loaded painting reflects (no colour-glow stand-in: it read as a lamp), weighted by uPW, which the
+    // engine crossfades as paintings enter and leave the mirrored set, so reflections never pop
+    if (tp > 0.0 && tp < tBest && uPHas[${i}] > 1.5 && uPW[${i}] > 0.002 && abs(q.x) < 0.53 && abs(q.y) < 0.53) {
       bool inArt = abs(q.x) < 0.5 && abs(q.y) < 0.5;
-      vec3 pc = inArt ? (uPHas[${i}] > 1.5 ? tx : uGlowCol[${i}] * 0.7) : vec3(0.1, 0.08, 0.06);
-      paint = pc; paintA = 0.92; tBest = tp;
+      paint = inArt ? tx : vec3(0.1, 0.08, 0.06); paintA = uPW[${i}]; tBest = tp;
     }
   }`).join("\n");
 
@@ -256,7 +257,7 @@ uniform float uAgitScale;
 uniform vec4 uPC[4];
 uniform vec3 uPS[4];
 uniform float uPHas[4];
-uniform vec3 uGlowCol[4];
+uniform float uPW[4];
 uniform sampler2D uPT0;
 uniform sampler2D uPT1;
 uniform sampler2D uPT2;
@@ -296,7 +297,10 @@ void main() {
     vec3 paint = vec3(0.0); float paintA = 0.0; float tBest = 40.0;
 ${mirrorPaintings}
     float fres = pow(1.0 - clamp(-d.y, 0.0, 1.0), 2.0);
-    vec3 mirror = mix(sky * 0.48 * (1.0 - 0.45 * uAgit), paint, paintA * exp(-tBest * 0.08));   // toned down: obsidian
+    // obsidian: the sky and the paintings are mirrored with the SAME darkening (and then the same fresnel and
+    // distance falloff below); paintings a touch darker still, and they fade with the reflected path length
+    float obsidian = 0.48 * (1.0 - 0.45 * uAgit);
+    vec3 mirror = mix(sky * obsidian, paint * obsidian * 0.9, paintA * exp(-tBest * 0.08));
     float refl = uReflect * (0.55 + 0.45 * fres) * (0.35 + 0.65 * near);
     col = palette(0.0, uM) * (1.0 - uDark) * 0.2 + mirror * refl;
     col += vec3(1.0, 0.92, 0.78) * smoothstep(0.12, 0.45, length(g)) * 0.04 * (0.4 + fres);   // glints on ripple crests
