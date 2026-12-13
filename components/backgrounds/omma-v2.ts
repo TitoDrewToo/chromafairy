@@ -1,4 +1,5 @@
 import { PAINTING_TEXTURES } from "./painting-textures";
+import { createHomeGovernor } from "./render-budget-home";
 
 const V2_FRAGMENT = `
 precision highp float; varying vec2 vUv;
@@ -33,11 +34,12 @@ export function init(canvas: HTMLCanvasElement): () => void {
       const connection = (navigator as Navigator & { connection?: { saveData?: boolean } }).connection;
       const lowPower = Boolean(connection?.saveData);
       const staticMode = isReduced || lowPower;
-      const dpr = Math.min(window.devicePixelRatio || 1, window.innerWidth < 700 ? 1.25 : 1.75);
+      const governor = createHomeGovernor();
+      const pixelRatio = () => governor.ratio(window.innerWidth, window.innerHeight, window.devicePixelRatio || 1);
       const N = PAINTING_TEXTURES.length;
       const rendererInstance = new THREE.WebGLRenderer({ canvas, antialias: true });
       renderer = rendererInstance;
-      rendererInstance.setPixelRatio(dpr);
+      rendererInstance.setPixelRatio(pixelRatio());
       rendererInstance.setSize(window.innerWidth, window.innerHeight, false);
       if ("outputColorSpace" in rendererInstance) rendererInstance.outputColorSpace = THREE.SRGBColorSpace;
       else (rendererInstance as unknown as { outputEncoding: number }).outputEncoding = 3001;
@@ -57,7 +59,17 @@ export function init(canvas: HTMLCanvasElement): () => void {
       const textureSlots: Array<{ dispose: () => void } | null> = new Array(N).fill(null);
       const dims: Array<[number, number] | null> = new Array(N).fill(null);
       let revealed = false;
-      const reveal = () => { if (!revealed && !disposed) { revealed = true; canvas.style.opacity = "1"; window.dispatchEvent(new Event("cf-home-background-ready")); } };
+      // Compile while the first painting downloads (in parallel where supported), so the reveal has no stall.
+      const compiled = rendererInstance.compileAsync(scene, camera).catch(() => rendererInstance.compile(scene, camera));
+      const reveal = () => {
+        if (revealed || disposed) return;
+        revealed = true;
+        void compiled.then(() => {
+          if (disposed) return;
+          render(performance.now()); // first frame drawn before the splash lets go
+          canvas.style.opacity = "1"; window.dispatchEvent(new Event("cf-home-background-ready"));
+        });
+      };
       canvas.style.opacity = "0";
       canvas.style.transition = "opacity 500ms ease";
       const loadTexture = (index: number) => new Promise<void>((resolve, reject) => {
@@ -78,8 +90,8 @@ export function init(canvas: HTMLCanvasElement): () => void {
       };
       let target = progress(), current = target, last = target, boost = 0;
       const onScroll = () => { target = progress(); };
-      const onResize = () => { rendererInstance.setSize(window.innerWidth, window.innerHeight, false); uniforms.uRes.value.set(window.innerWidth, window.innerHeight); };
-      const onVisibility = () => { if (!document.hidden && !animationFrame && !staticMode) animationFrame = requestAnimationFrame(frame); };
+      const onResize = () => { rendererInstance.setPixelRatio(pixelRatio()); rendererInstance.setSize(window.innerWidth, window.innerHeight, false); uniforms.uRes.value.set(window.innerWidth, window.innerHeight); };
+      const onVisibility = () => { if (!document.hidden && !animationFrame && !staticMode) { lastTime = performance.now(); animationFrame = requestAnimationFrame(frame); } };
       const render = (time: number) => {
         const teVh = Math.max(1, window.innerHeight);
         uniforms.uTopExtend.value += (Math.min(1, Math.max(0, 1 - (window.pageYOffset / teVh) / .9)) - uniforms.uTopExtend.value) * (staticMode ? 1 : .06);
@@ -94,9 +106,12 @@ export function init(canvas: HTMLCanvasElement): () => void {
         uniforms.uZoom.value = 1.14 + .03 * Math.sin(tt * .05 + index) + trans * .18; uniforms.uAngle.value = trans * (2.5 * Math.PI / 180) * (index % 2 === 0 ? 1 : -1) + Math.sin(tt * .02 + index) * .003; uniforms.uFocus.value = staticMode ? 0 : trans * 1.3 + .06; uniforms.uPersp.value = .12 + trans * .1 + Math.sin(tt * .02 + index) * .01;
         rendererInstance.render(scene, camera);
       };
+      let lastTime = performance.now();
       const frame = (time: number) => {
         animationFrame = 0;
         if (disposed || document.hidden) return;
+        const verdict = governor.sample((time - lastTime) / 1000); lastTime = time;
+        if ((verdict === "up" && governor.stepUp()) || (verdict === "down" && governor.stepDown())) onResize();
         current += (target - current) * (staticMode ? 1 : .06); boost = boost * .9 + Math.abs(current - last) * 7; last = current; uniforms.uScrollBoost.value = Math.min(boost, .6); render(time); animationFrame = requestAnimationFrame(frame);
       };
       window.addEventListener("scroll", onScroll); window.addEventListener("resize", onResize); document.addEventListener("visibilitychange", onVisibility);

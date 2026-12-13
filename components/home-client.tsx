@@ -6,6 +6,8 @@ import AnimatedFairy from "./animated-fairy";
 import HomeShopPreview, { type HomeShopPreviewItem } from "./home-shop-preview";
 import InquiryForm from "./inquiry-form";
 import { PAINTING_TEXTURES, isPaintingBackgroundVariant, type PaintingBackgroundVariant } from "./backgrounds/painting-textures";
+import { holdSplash } from "../lib/splash-readiness";
+import { createHomeGovernor } from "./backgrounds/render-budget-home";
 
 type HomeClientProps = {
   styles: string;
@@ -73,6 +75,14 @@ export default function HomeClient({ styles, markup, shopPreview }: HomeClientPr
   const [commissionMount, setCommissionMount] = useState<HTMLElement | null>(null);
   const [shopPreviewMount, setShopPreviewMount] = useState<HTMLElement | null>(null);
   const backgroundVariantRef = useRef<PaintingBackgroundVariant | null>(null);
+
+  // The splash waits for the painted background (its first frame, or the static fallback). Every background path
+  // below ends in "cf-home-background-ready", including the error and no-WebGL fallbacks.
+  useEffect(() => {
+    const release = holdSplash("home-background");
+    window.addEventListener("cf-home-background-ready", release);
+    return () => { window.removeEventListener("cf-home-background-ready", release); release(); };
+  }, []);
 
   useEffect(() => {
     const root = rootRef.current;
@@ -455,7 +465,12 @@ export default function HomeClient({ styles, markup, shopPreview }: HomeClientPr
     const program = gl.createProgram();
     const vertexShader = shader(gl.VERTEX_SHADER, vs);
     const fragmentShader = shader(gl.FRAGMENT_SHADER, fs);
-    if (!program || !vertexShader || !fragmentShader) return;
+    if (!program || !vertexShader || !fragmentShader) {
+      fallback.style.display = "block";
+      canvas.style.display = "none";
+      signalBackgroundReady();
+      return;
+    }
     gl.attachShader(program, vertexShader);
     gl.attachShader(program, fragmentShader);
     gl.linkProgram(program);
@@ -469,7 +484,7 @@ export default function HomeClient({ styles, markup, shopPreview }: HomeClientPr
 
     gl.useProgram(program);
     const buffer = gl.createBuffer();
-    if (!buffer) return;
+    if (!buffer) { signalBackgroundReady(); return; }
     gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
     gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 3, -1, -1, 3]), gl.STATIC_DRAW);
     const position = gl.getAttribLocation(program, "p");
@@ -481,7 +496,7 @@ export default function HomeClient({ styles, markup, shopPreview }: HomeClientPr
       const connection = (navigator as Navigator & { connection?: { saveData?: boolean } }).connection;
       const lowPower = Boolean(connection?.saveData);
       const holdStill = reducedMotion || lowPower;
-      const dpr = Math.min(window.devicePixelRatio || 1, window.innerWidth < 700 ? 1.25 : 1.75);
+      const governor = createHomeGovernor();
       const paintingUniforms = {
         res: gl.getUniformLocation(program, "uRes"),
         time: gl.getUniformLocation(program, "uTime"),
@@ -523,6 +538,7 @@ export default function HomeClient({ styles, markup, shopPreview }: HomeClientPr
       let firstTextureReady = false;
 
       const resize = () => {
+        const dpr = governor.ratio(canvas.clientWidth, canvas.clientHeight, window.devicePixelRatio || 1);
         canvas.width = Math.max(1, Math.floor(canvas.clientWidth * dpr));
         canvas.height = Math.max(1, Math.floor(canvas.clientHeight * dpr));
         gl.viewport(0, 0, canvas.width, canvas.height);
@@ -571,8 +587,11 @@ export default function HomeClient({ styles, markup, shopPreview }: HomeClientPr
       let currentTopExtend = 1;
       let frameId = 0;
       const startedAt = performance.now();
+      let lastFrame = startedAt;
       const frame = (now: number) => {
         if (disposed || document.hidden) { frameId = 0; return; }
+        const verdict = governor.sample((now - lastFrame) / 1000); lastFrame = now;
+        if ((verdict === "up" && governor.stepUp()) || (verdict === "down" && governor.stepDown())) resize();
         const target = sceneValue();
         currentScroll += (target - currentScroll) * (holdStill ? 1 : 0.06);
         const vh = Math.max(1, window.innerHeight);
@@ -611,7 +630,7 @@ export default function HomeClient({ styles, markup, shopPreview }: HomeClientPr
         frameId = window.requestAnimationFrame(frame);
       };
       const onVisibilityChange = () => {
-        if (!document.hidden && !frameId) frameId = window.requestAnimationFrame(frame);
+        if (!document.hidden && !frameId) { lastFrame = performance.now(); frameId = window.requestAnimationFrame(frame); }
       };
       document.addEventListener("visibilitychange", onVisibilityChange);
       frameId = window.requestAnimationFrame(frame);
@@ -644,10 +663,11 @@ export default function HomeClient({ styles, markup, shopPreview }: HomeClientPr
 
     let mouse: [number, number] = [0.5, 0.5];
     let currentScroll = 0;
-    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const legacyGovernor = createHomeGovernor();
     const resize = () => {
-      canvas.width = canvas.clientWidth * dpr;
-      canvas.height = canvas.clientHeight * dpr;
+      const dpr = legacyGovernor.ratio(canvas.clientWidth, canvas.clientHeight, window.devicePixelRatio || 1);
+      canvas.width = Math.max(1, Math.floor(canvas.clientWidth * dpr));
+      canvas.height = Math.max(1, Math.floor(canvas.clientHeight * dpr));
       gl.viewport(0, 0, canvas.width, canvas.height);
     };
     const onMouseMove = (event: MouseEvent) => {
@@ -681,7 +701,10 @@ export default function HomeClient({ styles, markup, shopPreview }: HomeClientPr
 
     let frameId = 0;
     const start = performance.now();
+    let lastFrame = start;
     const frame = (now: number) => {
+      const verdict = legacyGovernor.sample((now - lastFrame) / 1000); lastFrame = now;
+      if ((verdict === "up" && legacyGovernor.stepUp()) || (verdict === "down" && legacyGovernor.stepDown())) resize();
       currentScroll += (sceneValue() - currentScroll) * 0.04;
       gl.uniform2f(uniforms.res, canvas.width, canvas.height);
       gl.uniform1f(uniforms.time, (now - start) / 1000);

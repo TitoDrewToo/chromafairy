@@ -1,7 +1,7 @@
 import { Suspense } from "react";
 import type { Metadata } from "next";
 import Link from "next/link";
-import { createClient } from "../../lib/supabase/server";
+import { createPublicClient } from "../../lib/supabase/public";
 import { getArtworkUrl } from "../../lib/catalogue";
 import { type CatalogueImage, type CatalogueWork } from "../../components/shop-catalogue";
 import ShopView from "../../components/shop-view";
@@ -9,7 +9,9 @@ import ShopSkeleton from "../../components/shop-skeleton";
 import { absoluteUrl } from "../../lib/site";
 import "./shop.css";
 
-export const dynamic = "force-dynamic";
+// Public catalogue: cached for everyone and refreshed every 60 s in the background, or at once when the studio
+// changes works, series or images (lib/public-cache.ts). Reads use the cookie-less public client.
+export const revalidate = 60;
 export const metadata: Metadata = {
   title: "Original Fluid Art",
   description: "Browse original fluid abstract paintings by Samantha Ty, including available, reserved, and sold works.",
@@ -25,7 +27,7 @@ export default function ShopPage() {
           <header className="shop-header">
             <Link className="shop-back chroma-text" href="/">← Back home</Link>
             <Link aria-label="Chroma Fairy home" className="shop-brand chroma-text" href="/">
-              <img alt="Chroma Fairy" src="/fairy-logo-option-v2.png" />
+              <img alt="Chroma Fairy" decoding="async" height={384} src="/fairy-logo-v2-384.webp" width={256} />
             </Link>
           </header>
           <section className="shop-intro">
@@ -48,7 +50,7 @@ export default function ShopPage() {
 }
 
 async function ShopData() {
-  const supabase = await createClient();
+  const supabase = createPublicClient();
   if (!supabase) return <ShopMessage message="The catalogue is temporarily unavailable." />;
 
   const { data: works, error: worksError } = await supabase.from("works").select("*").neq("status", "draft");

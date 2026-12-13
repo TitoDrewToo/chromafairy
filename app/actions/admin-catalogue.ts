@@ -2,6 +2,7 @@
 
 import { createAdminClient } from "../../lib/supabase/admin";
 import { createClient } from "../../lib/supabase/server";
+import { refreshPublicPages } from "../../lib/public-cache";
 import { convertHeicToJpeg, isHeicFile } from "../../lib/server-image-conversion";
 import { imageContentType, imageExtension, isCompatibleImageType } from "../../lib/image-types";
 
@@ -44,6 +45,7 @@ export async function uploadArtworkImage(input: { workId: string; file: File; al
     await supabase.storage.from("artwork").remove([path]);
     return { ok: false, error: "The image uploaded but could not be recorded." };
   }
+  refreshPublicPages();
   return { ok: true, id: data.id };
 }
 
@@ -71,6 +73,7 @@ export async function deleteCatalogueWork(workId: string) {
 
   const { error: workError } = await admin.from("works").delete().eq("id", workId);
   if (workError) return { ok: false, error: "Could not delete that work." };
+  refreshPublicPages();
 
   const paths = (images ?? []).map((image) => image.storage_path);
   if (paths.length) {

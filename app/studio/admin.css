@@ -29,7 +29,7 @@
 .admin-denied-card h1,
 .admin-dashboard h1 {
   margin: 0;
-  font-family: "Cormorant Garamond", Georgia, serif;
+  font-family: var(--font-cormorant), Georgia, serif;
   font-size: clamp(34px, 5vw, 54px);
   font-weight: 500;
 }
@@ -38,9 +38,9 @@
 .admin-back-link { color: #765b2d; font-size: 12px; text-decoration: none; }
 .admin-login-form { display: grid; gap: 18px; margin-top: 30px; }
 .admin-login-form label { display: grid; gap: 7px; color: #4e4a43; font-size: 11px; letter-spacing: .1em; text-transform: uppercase; }
-.admin-login-form input { padding: 13px 14px; border: 1px solid #cfc8bb; background: #fff; color: #171715; font: 16px "Jost", sans-serif; letter-spacing: normal; }
+.admin-login-form input { padding: 13px 14px; border: 1px solid #cfc8bb; background: #fff; color: #171715; font: 16px var(--font-jost), sans-serif; letter-spacing: normal; }
 .admin-error { margin: 0; color: #9c3d32; font-size: 13px; }
-.admin-action-button { cursor: pointer; border: 1px solid #171715; background: transparent; color: #171715; font: 11px "Jost", sans-serif; letter-spacing: .18em; text-transform: uppercase; transition: border-color 220ms ease, background-color 220ms ease, transform 220ms ease; }
+.admin-action-button { cursor: pointer; border: 1px solid #171715; background: transparent; color: #171715; font: 11px var(--font-jost), sans-serif; letter-spacing: .18em; text-transform: uppercase; transition: border-color 220ms ease, background-color 220ms ease, transform 220ms ease; }
 .admin-action-button:hover,
 .admin-action-button:focus-visible { border-color: #171715; background: transparent !important; transform: translateY(-1px); }
 .admin-action-button:hover .admin-action-label,
@@ -57,8 +57,8 @@
 
 .admin-shell { height: 100svh; min-height: 0; display: grid; grid-template-columns: 235px 1fr; overflow: hidden; background: #f7f5f0; color: #171715; }
 .admin-sidebar { display: flex; min-height: 0; height: 100svh; flex-direction: column; padding: 28px 22px; overflow-y: auto; border-right: 1px solid #ded9cf; background: #fbfaf7; }
-.admin-wordmark { color: #171715; font-family: "Cormorant Garamond", Georgia, serif; font-size: 27px; text-decoration: none; }
-.admin-wordmark span { display: block; margin-top: -2px; color: #a6844d; font: 10px "Jost", sans-serif; letter-spacing: .25em; text-transform: uppercase; }
+.admin-wordmark { color: #171715; font-family: var(--font-cormorant), Georgia, serif; font-size: 27px; text-decoration: none; }
+.admin-wordmark span { display: block; margin-top: -2px; color: #a6844d; font: 10px var(--font-jost), sans-serif; letter-spacing: .25em; text-transform: uppercase; }
 .admin-nav { display: grid; gap: 3px; margin-top: 58px; }
 .admin-nav a,
 .admin-site-link { padding: 11px 10px; color: #5d5952; font-size: 12px; text-decoration: none; transition: color 180ms ease, background 180ms ease; }
@@ -83,7 +83,7 @@
 .daily-verse { width: min(100%, 700px); margin: 0; text-align: center; opacity: 0; }
 .daily-verse.is-sized { opacity: 1; transition: opacity 420ms ease-out; }
 .daily-verse-frame { display: grid; min-height: clamp(190px, 28vh, 290px); place-items: center; padding: 1.5rem clamp(1rem, 5vw, 3.5rem); overflow: hidden; }
-.daily-verse-text { max-width: 100%; margin: 0; color: #171715; font-family: "Cormorant Garamond", Georgia, serif; font-size: 2.6rem; font-weight: 400; line-height: 1.08; text-wrap: balance; }
+.daily-verse-text { max-width: 100%; margin: 0; color: #171715; font-family: var(--font-cormorant), Georgia, serif; font-size: 2.6rem; font-weight: 400; line-height: 1.08; text-wrap: balance; }
 .daily-verse-reference { margin: 0.8rem 0 0; color: #a6844d; font-size: 0.72rem; font-weight: 600; letter-spacing: 0.18em; text-transform: uppercase; }
 .daily-verse-attribution { margin: 0.35rem 0 0; color: #8b877e; font-size: 0.65rem; letter-spacing: 0.08em; }
 
@@ -226,7 +226,7 @@
   --notes-line: rgb(14 26 36 / 16%);
   min-width: 0;
   color: var(--notes-ink);
-  font-family: "Jost", sans-serif;
+  font-family: var(--font-jost), sans-serif;
 }
 .studio-notes-inline {
   align-self: stretch;
@@ -245,10 +245,10 @@
 .studio-notes-editor > .studio-hint-anchor { display: flex; width: 100%; flex: 1; flex-direction: column; }
 .studio-notes-heading { display: flex; align-items: flex-start; justify-content: space-between; gap: 14px; }
 .studio-notes-kicker { margin: 0 0 3px; color: var(--notes-bronze); font-size: 9px; letter-spacing: .2em; text-transform: uppercase; }
-.studio-notes h2 { margin: 0; font: 500 clamp(25px, 3vw, 36px)/1 "Cormorant Garamond", Georgia, serif; }
+.studio-notes h2 { margin: 0; font: 500 clamp(25px, 3vw, 36px)/1 var(--font-cormorant), Georgia, serif; }
 .studio-notes-tabs { display: flex; align-items: center; gap: 3px; min-width: 0; margin: 24px 0 0; overflow-x: auto; border-bottom: 1px solid var(--notes-line); scrollbar-width: thin; }
 .studio-notes-tab,
-.studio-notes-icon { position: relative; flex: 0 0 auto; border: 0; background: transparent; color: rgb(14 26 36 / 62%); cursor: pointer; font: 11px "Jost", sans-serif; }
+.studio-notes-icon { position: relative; flex: 0 0 auto; border: 0; background: transparent; color: rgb(14 26 36 / 62%); cursor: pointer; font: 11px var(--font-jost), sans-serif; }
 .studio-notes-tab { padding: 9px 10px 11px; }
 .studio-notes-tab::after { position: absolute; right: 10px; bottom: -1px; left: 10px; height: 2px; background: var(--notes-bronze); content: ""; opacity: 0; transform: scaleX(0); transition: opacity 220ms ease, transform 220ms ease; }
 .studio-notes-tab.is-active { color: var(--notes-ink); }
@@ -259,10 +259,10 @@
 .studio-notes-icon.is-danger { color: #9c3d32; font-size: 23px; }
 .studio-notes-icon:disabled { cursor: not-allowed; opacity: .3; }
 .studio-notes-page-heading { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 20px; }
-.studio-notes-page-heading h3 { min-width: 0; margin: 0; overflow: hidden; color: var(--notes-ink); font: 500 25px/1.1 "Cormorant Garamond", Georgia, serif; text-overflow: ellipsis; white-space: nowrap; }
-.studio-notes-page-heading input { min-width: 0; width: 100%; padding: 5px 7px; border: 1px solid var(--notes-bronze); background: transparent; color: var(--notes-ink); font: 500 24px "Cormorant Garamond", Georgia, serif; }
+.studio-notes-page-heading h3 { min-width: 0; margin: 0; overflow: hidden; color: var(--notes-ink); font: 500 25px/1.1 var(--font-cormorant), Georgia, serif; text-overflow: ellipsis; white-space: nowrap; }
+.studio-notes-page-heading input { min-width: 0; width: 100%; padding: 5px 7px; border: 1px solid var(--notes-bronze); background: transparent; color: var(--notes-ink); font: 500 24px var(--font-cormorant), Georgia, serif; }
 .studio-notes-page-actions { display: flex; flex: 0 0 auto; align-items: center; gap: 3px; }
-.studio-notes-textarea { display: block; width: 100%; min-height: 190px; margin-top: 14px; resize: vertical; border: 0; outline: 0; background: transparent; color: var(--notes-ink); font: 400 16px/1.65 "Cormorant Garamond", Georgia, serif; }
+.studio-notes-textarea { display: block; width: 100%; min-height: 190px; margin-top: 14px; resize: vertical; border: 0; outline: 0; background: transparent; color: var(--notes-ink); font: 400 16px/1.65 var(--font-cormorant), Georgia, serif; }
 .studio-notes-textarea::placeholder { color: rgb(14 26 36 / 36%); }
 .studio-notes-footer { display: flex; justify-content: space-between; gap: 12px; margin-top: 8px; color: rgb(14 26 36 / 48%); font-size: 10px; letter-spacing: .04em; }
 .studio-notes-save { display: inline-block; white-space: nowrap; font-size: 10px; letter-spacing: .08em; text-transform: uppercase; }
@@ -274,20 +274,20 @@
 .studio-notes-loading span { width: 32px; height: 32px; border: 1px solid var(--notes-bronze); border-top-color: var(--notes-teal); border-radius: 50%; animation: studio-notes-spin 900ms linear infinite; }
 .studio-notes-mark { color: var(--notes-bronze); font-size: 21px; }
 .studio-board-empty { display: grid; min-height: 240px; place-items: center; align-content: center; padding: 30px 16px; text-align: center; }
-.studio-board-empty h3 { margin: 12px 0 4px; font: 500 25px/1.1 "Cormorant Garamond", Georgia, serif; }
+.studio-board-empty h3 { margin: 12px 0 4px; font: 500 25px/1.1 var(--font-cormorant), Georgia, serif; }
 .studio-board-empty p { max-width: 280px; margin: 0; color: rgb(14 26 36 / 58%); font-size: 12px; line-height: 1.6; }
 .studio-board-feed { display: grid; gap: 10px; max-height: 330px; margin-top: 18px; overflow: auto; }
 .studio-board-post { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; padding: 12px 0; border-bottom: 1px solid var(--notes-line); }
-.studio-board-post p { margin: 0; white-space: pre-wrap; font: 16px/1.5 "Cormorant Garamond", Georgia, serif; }
+.studio-board-post p { margin: 0; white-space: pre-wrap; font: 16px/1.5 var(--font-cormorant), Georgia, serif; }
 .studio-board-post small, .studio-board-muted { color: rgb(14 26 36 / 50%); font-size: 10px; }
 .studio-board-composer { display: grid; gap: 10px; margin-top: 18px; }
 .studio-board-composer label { display: grid; gap: 6px; color: rgb(14 26 36 / 64%); font-size: 10px; letter-spacing: .1em; text-transform: uppercase; }
-.studio-board-composer textarea { padding: 9px; resize: vertical; border: 1px solid var(--notes-line); background: transparent; color: var(--notes-ink); font: 14px/1.5 "Jost", sans-serif; letter-spacing: normal; text-transform: none; }
-.studio-notes-submit { justify-self: start; padding: 9px 13px; border: 1px solid var(--notes-ink); background: transparent; color: var(--notes-ink); cursor: pointer; font: 10px "Jost", sans-serif; letter-spacing: .12em; text-transform: uppercase; }
+.studio-board-composer textarea { padding: 9px; resize: vertical; border: 1px solid var(--notes-line); background: transparent; color: var(--notes-ink); font: 14px/1.5 var(--font-jost), sans-serif; letter-spacing: normal; text-transform: none; }
+.studio-notes-submit { justify-self: start; padding: 9px 13px; border: 1px solid var(--notes-ink); background: transparent; color: var(--notes-ink); cursor: pointer; font: 10px var(--font-jost), sans-serif; letter-spacing: .12em; text-transform: uppercase; }
 .studio-notes-submit:hover, .studio-notes-submit:focus-visible { border-color: var(--notes-teal); color: var(--notes-teal); }
 .studio-notes-submit:disabled { cursor: not-allowed; opacity: .35; }
 .studio-notes-drawer-layer { --notes-ink: #0e1a24; --notes-paper: #f6f3ec; --notes-bronze: #a97c3f; --notes-teal: #1f8fa3; --notes-line: rgb(14 26 36 / 16%); position: fixed; z-index: 1200; inset: 0; pointer-events: none; }
-.studio-notes-drawer-tab { position: fixed; top: 50%; right: 0; width: 34px; height: 92px; padding: 8px 5px; pointer-events: auto; transform: translateY(-50%); border: 1px solid var(--notes-line); border-right: 0; border-radius: 3px 0 0 3px; background: #f6f3ec; background-size: var(--chroma-size); color: #0e1a24; cursor: pointer; box-shadow: 0 8px 24px rgb(14 26 36 / 12%); font: 10px "Jost", sans-serif; letter-spacing: .12em; text-transform: uppercase; writing-mode: vertical-rl; }
+.studio-notes-drawer-tab { position: fixed; top: 50%; right: 0; width: 34px; height: 92px; padding: 8px 5px; pointer-events: auto; transform: translateY(-50%); border: 1px solid var(--notes-line); border-right: 0; border-radius: 3px 0 0 3px; background: #f6f3ec; background-size: var(--chroma-size); color: #0e1a24; cursor: pointer; box-shadow: 0 8px 24px rgb(14 26 36 / 12%); font: 10px var(--font-jost), sans-serif; letter-spacing: .12em; text-transform: uppercase; writing-mode: vertical-rl; }
 .studio-notes-drawer-tab:hover, .studio-notes-drawer-tab:focus-visible { background: var(--chroma-gradient); background-size: var(--chroma-size); color: #fff; border-color: var(--notes-bronze); animation: studio-notes-tab-chroma 3s linear infinite; }
 .studio-notes-drawer-panel { position: absolute; top: 0; right: 0; bottom: 0; width: min(620px, calc(100vw - 34px)); overflow-y: auto; visibility: hidden; pointer-events: none; opacity: 0; transform: translateX(100%); border-left: 1px solid var(--notes-line); background: #f6f3ec; box-shadow: -22px 0 60px rgb(14 26 36 / 12%); transition: transform 420ms cubic-bezier(0.22, 1, 0.36, 1), opacity 260ms ease, visibility 0s linear 420ms; }
 .studio-notes-drawer-layer.is-open .studio-notes-drawer-panel { visibility: visible; pointer-events: auto; opacity: 1; transform: translateX(0); transition: transform 460ms cubic-bezier(0.22, 1, 0.36, 1), opacity 300ms ease; }

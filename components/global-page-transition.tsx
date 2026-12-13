@@ -5,130 +5,112 @@ import { useEffect, useRef, useState } from "react";
 import { usePathname } from "next/navigation";
 import AnimatedFairy from "./animated-fairy";
 import HomeAudio from "./home-audio";
+import { pendingSplashHolds, subscribeSplashHolds, waitForViewportImages } from "../lib/splash-readiness";
 
 type BufferPhase = "loading" | "leaving" | "ready";
 
 const BUFFER_MIN_MS = 1200;
 const BUFFER_READY_FADE_MS = 520;
-const BUFFER_MAX_MS = 4800;
+/** After this long, a soft "Still loading…" line appears under the fairy. */
+const BUFFER_SLOW_MS = 4000;
+/** Fail-safe: never cover the page longer than this. */
+const BUFFER_MAX_MS = 10000;
 const ROUTE_TRANSITION_MS = 480;
 
-function decodeViewportImages() {
-  const images = Array.from(document.images).filter((image) => {
-    const rect = image.getBoundingClientRect();
-    return rect.bottom > 0 && rect.top < window.innerHeight;
-  });
-  return Promise.all(images.map((image) => image.decode().catch(() => undefined)));
+const prefersReducedMotion = () => window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+/**
+ * Waits until the page is ready: every splash hold released (lib/splash-readiness.ts: the home background and
+ * audio, the shop's gallery or grid, ...) and the images in the viewport decoded. Calls onSlow after
+ * BUFFER_SLOW_MS and onFinish once (at the latest after BUFFER_MAX_MS). Returns a cleanup.
+ */
+function watchReadiness(onSlow: () => void, onFinish: (elapsedMs: number) => void) {
+  const startedAt = performance.now();
+  let finished = false;
+  let attempt = 0;
+  let frame = 0;
+  const finish = () => {
+    if (finished) return;
+    finished = true;
+    window.clearTimeout(slowTimer); window.clearTimeout(maxTimer); unsubscribe();
+    onFinish(performance.now() - startedAt);
+  };
+  const check = () => {
+    attempt += 1; // a hold change invalidates any image wait already in flight
+    if (finished || pendingSplashHolds().length) return;
+    const token = attempt;
+    window.cancelAnimationFrame(frame);
+    // two frames, so DOM committed with the last release has laid out before the viewport is measured
+    frame = window.requestAnimationFrame(() => { frame = window.requestAnimationFrame(() => {
+      if (token !== attempt || finished) return;
+      void waitForViewportImages().then(() => {
+        if (token === attempt && !finished && !pendingSplashHolds().length) finish();
+      });
+    }); });
+  };
+  const unsubscribe = subscribeSplashHolds(check);
+  const slowTimer = window.setTimeout(() => { if (!finished) onSlow(); }, BUFFER_SLOW_MS);
+  const maxTimer = window.setTimeout(() => {
+    if (!finished && pendingSplashHolds().length) console.warn("[splash] revealed by the fail-safe; still pending:", pendingSplashHolds());
+    finish();
+  }, BUFFER_MAX_MS);
+  check();
+  return () => {
+    finished = true;
+    window.cancelAnimationFrame(frame);
+    window.clearTimeout(slowTimer); window.clearTimeout(maxTimer); unsubscribe();
+  };
 }
 
 export default function GlobalPageTransition({ children }: { children: ReactNode }) {
   const pathname = usePathname();
   const previousPathname = useRef(pathname);
   const hasMounted = useRef(false);
-  const bufferLeaveTimer = useRef<number | null>(null);
-  const bufferReadyTimer = useRef<number | null>(null);
-  const routeTimer = useRef<number | null>(null);
+  const timers = useRef<number[]>([]);
   const [bufferPhase, setBufferPhase] = useState<BufferPhase>("loading");
+  const [slow, setSlow] = useState(false);
   const [routeTransitioning, setRouteTransitioning] = useState(false);
 
-  useEffect(() => {
-    if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
-      setBufferPhase("ready");
-      hasMounted.current = true;
-      return;
-    }
+  const clearTimers = () => { timers.current.forEach((timer) => window.clearTimeout(timer)); timers.current = []; };
+  const later = (fn: () => void, ms: number) => { timers.current.push(window.setTimeout(fn, ms)); };
 
-    const isHome = window.location.pathname === "/";
-    const startedAt = performance.now();
-    let imagesReady = false;
-    let imageReadinessStarted = false;
-    let backgroundReady = !isHome;
-    let audioReady = !isHome;
-    let finished = false;
-    const finishWhenReady = () => {
-      if (finished || !backgroundReady || !audioReady || !imagesReady) return;
-      finished = true;
-      const remainingMinTime = Math.max(0, BUFFER_MIN_MS - (performance.now() - startedAt));
-      bufferLeaveTimer.current = window.setTimeout(() => setBufferPhase("leaving"), remainingMinTime);
-      bufferReadyTimer.current = window.setTimeout(() => setBufferPhase("ready"), remainingMinTime + BUFFER_READY_FADE_MS);
-    };
-    const markImagesReady = () => {
-      if (imageReadinessStarted || imagesReady) return;
-      imageReadinessStarted = true;
-      void decodeViewportImages().then(() => {
-        imagesReady = true;
-        finishWhenReady();
-      });
-    };
-    const markBackgroundReady = () => { backgroundReady = true; finishWhenReady(); };
-    const markAudioReady = () => { audioReady = true; finishWhenReady(); };
-    const readinessProbe = window.setInterval(() => {
-      markImagesReady();
-      const audio = document.querySelector<HTMLAudioElement>("audio[data-home-ambient]");
-      const canvas = document.querySelector<HTMLCanvasElement>("#global-background-layer canvas#art");
-      const fallback = document.querySelector<HTMLElement>("#global-background-layer #artFallback");
-      if (audio && audio.readyState >= HTMLMediaElement.HAVE_FUTURE_DATA) audioReady = true;
-      if ((canvas && canvas.style.opacity === "1") || fallback?.style.display === "block") backgroundReady = true;
-      finishWhenReady();
-      if (finished) window.clearInterval(readinessProbe);
-    }, 100);
-    markImagesReady();
-    const failSafe = window.setTimeout(() => {
-      backgroundReady = true;
-      audioReady = true;
-      imagesReady = true;
-      finishWhenReady();
-    }, BUFFER_MAX_MS);
-    window.addEventListener("cf-home-background-ready", markBackgroundReady);
-    window.addEventListener("cf-home-audio-ready", markAudioReady);
-    return () => {
-      window.clearTimeout(failSafe);
-      window.clearInterval(readinessProbe);
-      if (bufferLeaveTimer.current !== null) window.clearTimeout(bufferLeaveTimer.current);
-      if (bufferReadyTimer.current !== null) window.clearTimeout(bufferReadyTimer.current);
-      window.removeEventListener("cf-home-background-ready", markBackgroundReady);
-      window.removeEventListener("cf-home-audio-ready", markAudioReady);
-    };
+  // Reveal: hold for the minimum time, fade out, then remove. Reduced motion: no minimum and no fade.
+  const reveal = (elapsedMs: number, afterReveal?: () => void) => {
+    if (prefersReducedMotion()) { setBufferPhase("ready"); setSlow(false); afterReveal?.(); return; }
+    const remaining = Math.max(0, BUFFER_MIN_MS - elapsedMs);
+    later(() => setBufferPhase("leaving"), remaining);
+    later(() => { setBufferPhase("ready"); setSlow(false); }, remaining + BUFFER_READY_FADE_MS);
+    if (afterReveal) later(afterReveal, remaining);
+  };
+
+  // First load: the splash is rendered from SSR; wait for the page before revealing it.
+  useEffect(() => {
+    const stop = watchReadiness(() => setSlow(true), (elapsed) => reveal(elapsed));
+    return () => { stop(); clearTimers(); };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  // Client-side route changes: the new page's holds were taken in its own effects, which run before this one.
   useEffect(() => {
     if (!hasMounted.current) {
       hasMounted.current = true;
       previousPathname.current = pathname;
       return;
     }
-    if (previousPathname.current === pathname || window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
-
+    if (previousPathname.current === pathname) return;
     previousPathname.current = pathname;
+    clearTimers();
 
-    if (bufferLeaveTimer.current !== null) window.clearTimeout(bufferLeaveTimer.current);
-    if (bufferReadyTimer.current !== null) window.clearTimeout(bufferReadyTimer.current);
-    if (routeTimer.current !== null) window.clearTimeout(routeTimer.current);
+    const reduced = prefersReducedMotion();
+    // Reduced motion: no animated transition; cover only if the new page is not ready yet.
+    if (reduced && !pendingSplashHolds().length) { setBufferPhase("ready"); return; }
 
     setBufferPhase("loading");
-    setRouteTransitioning(pathname !== "/");
-    const startedAt = performance.now();
-    let active = true;
-    let finished = false;
-    let failSafe: number | null = null;
-    const finish = () => {
-      if (!active || finished) return;
-      finished = true;
-      if (failSafe !== null) window.clearTimeout(failSafe);
-      const remainingMinTime = Math.max(0, BUFFER_MIN_MS - (performance.now() - startedAt));
-      bufferLeaveTimer.current = window.setTimeout(() => setBufferPhase("leaving"), remainingMinTime);
-      bufferReadyTimer.current = window.setTimeout(() => setBufferPhase("ready"), remainingMinTime + BUFFER_READY_FADE_MS);
-      routeTimer.current = window.setTimeout(() => setRouteTransitioning(false), ROUTE_TRANSITION_MS);
-    };
-    void decodeViewportImages().then(finish);
-    failSafe = window.setTimeout(finish, BUFFER_MAX_MS);
-    return () => {
-      active = false;
-      if (failSafe !== null) window.clearTimeout(failSafe);
-      if (bufferLeaveTimer.current !== null) window.clearTimeout(bufferLeaveTimer.current);
-      if (bufferReadyTimer.current !== null) window.clearTimeout(bufferReadyTimer.current);
-      if (routeTimer.current !== null) window.clearTimeout(routeTimer.current);
-    };
+    setSlow(false);
+    setRouteTransitioning(!reduced && pathname !== "/");
+    const stop = watchReadiness(() => setSlow(true), (elapsed) => reveal(elapsed, () => later(() => setRouteTransitioning(false), ROUTE_TRANSITION_MS)));
+    return () => { stop(); clearTimers(); };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [pathname]);
 
   const showBuffer = bufferPhase !== "ready";
@@ -147,7 +129,8 @@ export default function GlobalPageTransition({ children }: { children: ReactNode
       </div>
       {showBuffer && (
         <div aria-label="Loading Chroma Fairy" className={`global-fairy-buffer ${bufferPhase === "leaving" ? "is-leaving" : ""}`} role="status">
-          <AnimatedFairy size={122} intensity={0.86} />
+          <AnimatedFairy intensity={0.86} priority size={122} />
+          <p aria-live="polite" className={`global-fairy-buffer-note ${slow ? "is-visible" : ""}`}>{slow ? "Still loading…" : ""}</p>
         </div>
       )}
     </>

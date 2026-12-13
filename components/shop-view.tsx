@@ -1,9 +1,10 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import dynamic from "next/dynamic";
 import ShopCatalogue, { type CatalogueWork } from "./shop-catalogue";
 import "../app/shop/flow-gallery.css";
+import { holdSplash, waitForViewportImages } from "../lib/splash-readiness";
 
 type View = "gallery" | "grid";
 const STORAGE_KEY = "cf-shop-view";
@@ -33,6 +34,22 @@ function ViewToggle({ view, onChange, galleryEnabled, tone }: { view: View; onCh
 export default function ShopView({ works }: { works: CatalogueWork[] }) {
   const [view, setView] = useState<View | null>(null); // null until the client decides (server renders the grid)
   const [galleryEnabled, setGalleryEnabled] = useState(true);
+  const gridRef = useRef<HTMLDivElement>(null);
+  // The splash stays up until the chosen view is genuinely ready: the gallery's first frame (shaders compiled,
+  // nearest paintings uploaded) or the grid's first images. Unmounting releases it.
+  const releaseSplash = useRef<(() => void) | null>(null);
+  useEffect(() => {
+    releaseSplash.current = holdSplash("shop-view");
+    return () => { releaseSplash.current?.(); releaseSplash.current = null; };
+  }, []);
+  const markReady = useCallback(() => { releaseSplash.current?.(); }, []);
+  useEffect(() => {
+    if (view !== "grid") return;
+    let active = true;
+    // wait a frame so the grid is laid out, then for the images it shows in the viewport
+    const frame = window.requestAnimationFrame(() => { void waitForViewportImages(gridRef.current ?? document).then(() => { if (active) markReady(); }); });
+    return () => { active = false; window.cancelAnimationFrame(frame); };
+  }, [view, markReady]);
 
   useEffect(() => {
     const supported = hasWebGL() && works.length > 0;
@@ -65,10 +82,10 @@ export default function ShopView({ works }: { works: CatalogueWork[] }) {
   }, [view]);
 
   if (view === "gallery") {
-    return <FlowGallery onFail={failGallery} toolbar={<ViewToggle galleryEnabled={galleryEnabled} onChange={choose} tone="dark" view="gallery" />} works={works} />;
+    return <FlowGallery onFail={failGallery} onReady={markReady} toolbar={<ViewToggle galleryEnabled={galleryEnabled} onChange={choose} tone="dark" view="gallery" />} works={works} />;
   }
   return (
-    <div className={view === null ? "cf-view-pending" : undefined}>
+    <div className={view === null ? "cf-view-pending" : undefined} ref={gridRef}>
       {view !== null && <div className="cf-view-bar"><ViewToggle galleryEnabled={galleryEnabled} onChange={choose} tone="light" view="grid" /></div>}
       <ShopCatalogue works={works} />
     </div>

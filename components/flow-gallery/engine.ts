@@ -4,8 +4,10 @@ import * as THREE from "three";
 import { getArtworkTransformUrl } from "../../lib/catalogue";
 import { blendPalettes, DEFAULT_PALETTE, extractSwatches, type RGB, type Swatch } from "../../lib/flow-gallery/palette";
 import { CORRIDOR, type Hanging, type Layout } from "../../lib/flow-gallery/layout";
+import { createResolutionGovernor } from "../../lib/render-budget";
+import { classifyRelease, isDragStart } from "./gesture";
 import { BACKDROP_FRAGMENT, BACKDROP_VERTEX, DUST_FRAGMENT, DUST_VERTEX, PAINTING_FRAGMENT, PAINTING_VERTEX } from "./shaders";
-import { CLOUD_AMOUNT, CLOUD_DRIFT, CLOUD_PARALLAX, CLOUD_SCALE, DUST_LANES, FILAMENT_AMOUNT, FLOOR_DARKNESS, FLOOR_REFLECTION, PAINTING_FLOW_AMPLITUDE, SCROLL_DIRECTION, SKY_BRIGHTNESS, SKY_SATURATION, SPARKLE_STARS, STAR_DENSITY, WALK_RESPONSE, WALK_SENSITIVITY, WARP_ON_WALK, WATER_AGITATION, WATER_RIPPLE_STRENGTH } from "./tuning";
+import { CLOUD_AMOUNT, CLOUD_DRIFT, CLOUD_PARALLAX, CLOUD_SCALE, DUST_LANES, FILAMENT_AMOUNT, FLOOR_DARKNESS, FLOOR_REFLECTION, PAINTING_FLOW_AMPLITUDE, SCROLL_DIRECTION, SHOW_WELCOME_SIGN, SKY_BRIGHTNESS, SKY_SATURATION, SPARKLE_STARS, STAR_DENSITY, WALK_RESPONSE, WALK_SENSITIVITY, WARP_ON_WALK, WATER_AGITATION, WATER_RIPPLE_STRENGTH } from "./tuning";
 
 export type EngineState = { wing: number; focus: number };
 
@@ -19,6 +21,7 @@ export type EngineOptions = {
   onHover: (hover: { index: number; x: number; y: number } | null) => void;
   onFocus: (index: number) => void; // painting the camera has moved in on (-1 = walking)
   onPiece: (pos: { x: number; y: number } | null) => void; // screen anchor for the "View piece" button
+  onTap?: (at: { x: number; y: number }) => void; // a tap/click that is moving in on a painting (for press feedback)
   onReady: () => void;
   onFail: (error: unknown) => void;
 };
@@ -66,56 +69,6 @@ function lengthInCm(work: Hanging["work"]) {
   return work.dimension_unit === "in" ? longest * 2.54 : longest;
 }
 
-function buildSurfaces(layout: Layout, periods: number) {
-  const hw = CORRIDOR.halfWidth; const H = CORRIDOR.height;
-  const pos: number[] = []; const uvs: number[] = []; const aS: number[] = []; const aKind: number[] = []; const index: number[] = [];
-  const vert = (x: number, y: number, z: number, u: number, v: number, s: number, kind: number) => { pos.push(x, y, z); uvs.push(u, v); aS.push(s); aKind.push(kind); return pos.length / 3 - 1; };
-  // floor lives in its own geometry, in the mesh-local plane (x, -z) so a -90deg X rotation lays it flat
-  const fpos: number[] = []; const fidx: number[] = []; const fS: number[] = []; const fD: number[] = []; const fR: number[] = [];
-  let baseL = 0; let baseR = 0; let baseC = 0;
-  let prev: number | null = null; let fprev: number | null = null;
-  const row = (s: number, uL: number, uR: number, uC: number) => {
-    const p = layout.pointAt(s); const rx = Math.cos(p.h); const rz = Math.sin(p.h);
-    const lx = p.x - rx * hw; const lz = p.z - rz * hw; const px = p.x + rx * hw; const pz = p.z + rz * hw;
-    const b = pos.length / 3;
-    vert(lx, 0, lz, uL, 0, s, 0); vert(lx, H, lz, uL, H, s, 0);
-    vert(px, 0, pz, uR, 0, s, 0); vert(px, H, pz, uR, H, s, 0);
-    vert(lx, H, lz, uC, -hw, s, 1); vert(px, H, pz, uC, hw, s, 1);
-    if (prev !== null) for (const [a, c] of [[0, 1], [2, 3], [4, 5]]) index.push(prev + a, prev + c, b + c, prev + a, b + c, b + a);
-    prev = b;
-    const fb = fpos.length / 3;
-    fpos.push(lx, -lz, 0, px, -pz, 0); fS.push(s, s); fD.push(-hw, hw); fR.push(rx, rz, rx, rz);
-    if (fprev !== null) fidx.push(fprev, fprev + 1, fb + 1, fprev, fb + 1, fb);
-    fprev = fb;
-  };
-  layout.unrolledPieces(periods).forEach((piece, pi) => {
-    const n = piece.kind === "arc" ? Math.ceil(piece.length / 0.6) : Math.max(1, Math.ceil(piece.length / 6));
-    const fL = piece.kind === "arc" ? (piece.radius + piece.sigma * hw) / piece.radius : 1;
-    const fR = piece.kind === "arc" ? (piece.radius - piece.sigma * hw) / piece.radius : 1;
-    for (let i = 0; i <= n; i += 1) {
-      if (i === 0 && pi > 0) continue; // shared with previous piece's last row
-      const local = (piece.length * i) / n;
-      row(piece.s0 + local, baseL + local * fL, baseR + local * fR, baseC + local);
-    }
-    baseL += piece.length * fL; baseR += piece.length * fR; baseC += piece.length;
-  });
-  const geometry = new THREE.BufferGeometry();
-  geometry.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3));
-  geometry.setAttribute("uv", new THREE.Float32BufferAttribute(uvs, 2));
-  geometry.setAttribute("aS", new THREE.Float32BufferAttribute(aS, 1));
-  geometry.setAttribute("aKind", new THREE.Float32BufferAttribute(aKind, 1));
-  geometry.setIndex(index);
-  geometry.computeBoundingSphere();
-  const floor = new THREE.BufferGeometry();
-  floor.setAttribute("position", new THREE.Float32BufferAttribute(fpos, 3));
-  floor.setAttribute("aS", new THREE.Float32BufferAttribute(fS, 1));
-  floor.setAttribute("aD", new THREE.Float32BufferAttribute(fD, 1));
-  floor.setAttribute("aRight", new THREE.Float32BufferAttribute(fR, 2));
-  floor.setIndex(fidx);
-  floor.computeBoundingSphere();
-  return { geometry, floor };
-}
-
 function makeHaloTexture() {
   const size = 128; const c = document.createElement("canvas"); c.width = c.height = size;
   const ctx = c.getContext("2d");
@@ -127,8 +80,16 @@ function makeHaloTexture() {
   const texture = new THREE.CanvasTexture(c); texture.colorSpace = THREE.SRGBColorSpace; return texture;
 }
 
+// The site's fonts come from next/font (app/fonts.ts) under generated family names, exposed as CSS variables.
+const fontFamily = (variable: string, fallback: string) => {
+  const value = typeof document === "undefined" ? "" : getComputedStyle(document.documentElement).getPropertyValue(variable).trim();
+  return value ? `${value}, ${fallback}` : fallback;
+};
+
 async function makeLabelTexture(kicker: string, title: string) {
-  try { await Promise.race([Promise.all([document.fonts.load('400 80px "Cormorant Garamond"'), document.fonts.load('400 26px "Jost"')]), new Promise((r) => setTimeout(r, 1500))]); } catch { /* fall back to system fonts */ }
+  const serif = fontFamily("--font-cormorant", "Georgia, serif");
+  const sans = fontFamily("--font-jost", "system-ui, sans-serif");
+  try { await Promise.race([Promise.all([document.fonts.load(`400 80px ${serif}`), document.fonts.load(`400 26px ${sans}`)]), new Promise((r) => setTimeout(r, 1500))]); } catch { /* fall back to system fonts */ }
   const c = document.createElement("canvas"); c.width = 1024; c.height = 256;
   const ctx = c.getContext("2d");
   if (ctx) {
@@ -137,11 +98,11 @@ async function makeLabelTexture(kicker: string, title: string) {
     ctx.fillStyle = g; ctx.fillRect(0, 0, 1024, 256);
     ctx.textAlign = "center"; ctx.textBaseline = "middle";
     (ctx as unknown as { letterSpacing?: string }).letterSpacing = "9px";
-    ctx.fillStyle = "rgba(231,206,150,0.95)"; ctx.font = '400 26px "Jost", system-ui, sans-serif';
+    ctx.fillStyle = "rgba(231,206,150,0.95)"; ctx.font = `400 26px ${sans}`;
     ctx.fillText(kicker.toUpperCase(), 512, 70);
     (ctx as unknown as { letterSpacing?: string }).letterSpacing = "1px";
-    let size = 92; ctx.font = `400 ${size}px "Cormorant Garamond", Georgia, serif`;
-    while (ctx.measureText(title).width > 900 && size > 36) { size -= 4; ctx.font = `400 ${size}px "Cormorant Garamond", Georgia, serif`; }
+    let size = 92; ctx.font = `400 ${size}px ${serif}`;
+    while (ctx.measureText(title).width > 900 && size > 36) { size -= 4; ctx.font = `400 ${size}px ${serif}`; }
     ctx.shadowColor = "rgba(255,226,170,0.55)"; ctx.shadowBlur = 22; ctx.fillStyle = "#f7ecd6";
     ctx.fillText(title, 512, 150);
   }
@@ -151,21 +112,26 @@ async function makeLabelTexture(kicker: string, title: string) {
 function loadImage(url: string) {
   return new Promise<HTMLImageElement>((resolve, reject) => {
     const img = new Image(); img.crossOrigin = "anonymous"; img.decoding = "async";
-    img.onload = () => resolve(img); img.onerror = () => reject(new Error("artwork failed to load"));
+    // decode() runs off the main thread; without it the decode happens inside the texture upload, mid-frame
+    img.onload = () => { img.decode().catch(() => undefined).then(() => resolve(img)); }; img.onerror = () => reject(new Error("artwork failed to load"));
     img.src = url;
   });
 }
 
 export function createFlowGallery(options: EngineOptions): FlowGalleryController {
-  const { canvas, root, layout, mobile, reducedMotion, onState, onHover, onFocus, onPiece, onReady, onFail } = options;
+  const { canvas, root, layout, mobile, reducedMotion, onState, onHover, onFocus, onPiece, onTap, onReady, onFail } = options;
   const hw = CORRIDOR.halfWidth;
   const disposables: Array<{ dispose: () => void }> = [];
   const cleanups: Array<() => void> = [];
   let disposed = false; let raf = 0;
 
   const renderer = new THREE.WebGLRenderer({ canvas, antialias: !mobile, alpha: false, powerPreference: "high-performance" });
-  const maxRatio = mobile ? 1.25 : 1.5;
-  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, maxRatio));
+  // Render resolution is capped by total pixels (lib/render-budget.ts), not by devicePixelRatio alone: a big desktop
+  // window used to draw ~3x the pixels of a phone. Start inside the budget, climb while frames are fast.
+  const governor = createResolutionGovernor(mobile
+    ? { budgetPx: 550_000, maxBudgetPx: 900_000, maxRatio: 1.25, minRatio: 0.6 }
+    : { budgetPx: 1_100_000, maxBudgetPx: 2_700_000, maxRatio: 1.5, minRatio: 0.6 });
+  renderer.setPixelRatio(governor.ratio(root.clientWidth, root.clientHeight, window.devicePixelRatio || 1));
   renderer.setClearColor(FOG_HEX, 1);
   renderer.outputColorSpace = THREE.SRGBColorSpace;
   const scene = new THREE.Scene();
@@ -208,16 +174,13 @@ export function createFlowGallery(options: EngineOptions): FlowGalleryController
     uWarp: warpU, uWarpT: warpTU, uFwd: { value: new THREE.Vector3(0, 0, -1) }, uDisp: { value: new THREE.Vector3() },
   };
 
-  // ---- corridor walls: never drawn (no corridor box), kept only so hit-testing around bends is unchanged ----
-  // (three's Raycaster ignores `visible`, so an invisible wall still blocks a painting hidden behind a bend)
-  const built = buildSurfaces(layout, PERIODS); built.floor.dispose(); disposables.push(built.geometry);
-  const surfaceMaterial = new THREE.MeshBasicMaterial({ side: THREE.DoubleSide }); disposables.push(surfaceMaterial);
-  const surfaces = new THREE.Mesh(built.geometry, surfaceMaterial); surfaces.visible = false; surfaces.frustumCulled = false; scene.add(surfaces);
+  // ---- corridor walls: gone since revision H2 (no corridor box). Nothing invisible blocks picking any more:
+  // a painting you can see past a bend can be clicked or tapped (see pick()).
 
   // ---- backdrop: one continuous sky dome + an infinite black water plane (mirror: sky and the nearest paintings) ----
   const mirror = {
     uPC: { value: Array.from({ length: 4 }, () => new THREE.Vector4()) }, uPS: { value: Array.from({ length: 4 }, () => new THREE.Vector3(1, 1, 0)) },
-    uPHas: { value: [0, 0, 0, 0] }, uGlowCol: { value: Array.from({ length: 4 }, () => new THREE.Vector3(1, 0.85, 0.6)) },
+    uPHas: { value: [0, 0, 0, 0] }, uPW: { value: [0, 0, 0, 0] },
     uPT0: { value: null as THREE.Texture | null }, uPT1: { value: null as THREE.Texture | null }, uPT2: { value: null as THREE.Texture | null }, uPT3: { value: null as THREE.Texture | null },
   };
   const floorMaterial = new THREE.ShaderMaterial({
@@ -271,8 +234,10 @@ export function createFlowGallery(options: EngineOptions): FlowGalleryController
 
   // ---- hanging signs -----------------------------------------------------------------------
   const labelMeshes: THREE.Mesh[] = [];
+  const labelsReady: Array<Promise<void>> = [];
   layout.wings.forEach((wing) => {
-    void makeLabelTexture(wing.index === 0 ? "Welcome · Chroma Fairy" : "Entering", wing.name).then((texture) => {
+    if (wing.index === 0 && !SHOW_WELCOME_SIGN) return; // the opening sign is off (tuning.ts); later wings keep their "Entering" signs
+    labelsReady.push(makeLabelTexture(wing.index === 0 ? "Welcome · Chroma Fairy" : "Entering", wing.name).then((texture) => {
       if (disposed) { texture.dispose(); return; }
       disposables.push(texture);
       const material = new THREE.MeshBasicMaterial({ map: texture, transparent: true, depthWrite: false, side: THREE.DoubleSide, fog: false }); disposables.push(material);
@@ -282,7 +247,7 @@ export function createFlowGallery(options: EngineOptions): FlowGalleryController
         const p = layout.pointAt(at); mesh.position.set(p.x, 3.05, p.z); mesh.rotation.y = -p.h;
         scene.add(mesh); labelMeshes.push(mesh);
       }
-    });
+    }));
   });
 
   // ---- starlight: warm, slow, firefly-like points that twinkle now and then --------------------
@@ -310,6 +275,8 @@ export function createFlowGallery(options: EngineOptions): FlowGalleryController
 
   // ---- texture loading by proximity ---------------------------------------------------------
   const queue: Painting[] = []; let inflight = 0;
+  // load order: what is ahead of the visitor first (behind counts double: it is out of view)
+  const aheadRank = (s: number) => { const d = circ(s - sCur); return d < -0.5 ? -d * 2 : Math.abs(d); };
   const swatchesFrom = (img: HTMLImageElement) => {
     try {
       const c = document.createElement("canvas"); c.width = c.height = 16;
@@ -335,6 +302,7 @@ export function createFlowGallery(options: EngineOptions): FlowGalleryController
       }
       const texture = new THREE.Texture(source as HTMLImageElement); texture.colorSpace = THREE.NoColorSpace; // shader writes raw sRGB, so skip hardware decode
       texture.anisotropy = Math.min(4, renderer.capabilities.getMaxAnisotropy()); texture.needsUpdate = true;
+      renderer.initTexture(texture); // upload now (behind the splash on first load), not inside a later frame
       p.texture = texture; p.material.uniforms.uTex.value = texture; p.material.uniforms.uTexRes.value.set(img.naturalWidth, img.naturalHeight); p.material.uniforms.uHas.value = 1; p.fade = 0;
       if (swatches?.length) { const top = swatches.reduce((best, sw) => (sw.weight * (0.3 + Math.max(...sw.rgb) - Math.min(...sw.rgb)) > best.weight * (0.3 + Math.max(...best.rgb) - Math.min(...best.rgb)) ? sw : best), swatches[0]); p.glow.set(top.rgb[0] * 0.7 + 0.3, top.rgb[1] * 0.7 + 0.25, top.rgb[2] * 0.7 + 0.15); }
       p.aspect = img.naturalWidth / Math.max(1, img.naturalHeight); fit(p);
@@ -343,7 +311,7 @@ export function createFlowGallery(options: EngineOptions): FlowGalleryController
   };
   const pump = () => {
     while (!disposed && inflight < 3 && queue.length) {
-      queue.sort((a, b) => Math.abs(circ(a.hang.s - sCur)) - Math.abs(circ(b.hang.s - sCur)));
+      queue.sort((a, b) => aheadRank(a.hang.s) - aheadRank(b.hang.s));
       const next = queue.shift(); if (next && next.state === "queued") void startLoad(next);
     }
   };
@@ -379,22 +347,45 @@ export function createFlowGallery(options: EngineOptions): FlowGalleryController
     nudge(delta * 0.011 * WALK_SENSITIVITY * SCROLL_DIRECTION);
   };
 
+  // Pick targets: each painting's canvas and its frame (a slightly bigger target, easier to tap). A frame seen from
+  // behind (a painting on the far side of a bend) blocks instead of counting, so you cannot click through it.
   const arts = paintings.flatMap((p) => p.meshes.map((m) => m.art));
+  const frames = paintings.flatMap((p) => p.meshes.map((m) => m.frame));
+  paintings.forEach((p) => p.meshes.forEach((m) => artInfo.set(m.frame, { index: p.hang.index, k: m.k })));
+  const pickTargets = [...arts, ...frames]; const frameSet = new Set<THREE.Object3D>(frames);
+  const PICK_FAR = 24; // the fog closes at 30; past ~24 a painting is a dim panel
   let pickK = 0;
-  const ray = new THREE.Raycaster(); const ndc = new THREE.Vector2();
-  // The first thing under the pointer; paintings only count when nothing (a wall around a bend) is in front.
-  const pick = (cx: number, cy: number) => {
-    const rect = root.getBoundingClientRect(); if (!rect.width || !rect.height) return -1;
+  const ray = new THREE.Raycaster(); const ndc = new THREE.Vector2(); const toCam = new THREE.Vector3(); const facing = new THREE.Vector3();
+  const pickAt = (cx: number, cy: number, rect: DOMRect) => {
     ndc.set(((cx - rect.left) / rect.width) * 2 - 1, -((cy - rect.top) / rect.height) * 2 + 1);
-    camera.updateMatrixWorld(); ray.setFromCamera(ndc, camera); ray.far = 14;
-    const hit = ray.intersectObjects([surfaces, ...arts], false)[0];
+    ray.setFromCamera(ndc, camera); ray.far = PICK_FAR;
+    const hit = ray.intersectObjects(pickTargets, false)[0];
     const info = hit ? artInfo.get(hit.object) : undefined;
+    if (!hit || !info) return null;
+    if (frameSet.has(hit.object)) {
+      facing.set(0, 0, 1).applyQuaternion(hit.object.quaternion);
+      if (toCam.copy(camera.position).sub(hit.object.position).dot(facing) <= 0) return null; // its back: an occluder
+    }
+    return info;
+  };
+  // The painting under a point. Touch also tries a small ring around the finger, so a tap just off the edge counts.
+  const TOUCH_RING = [[0, -14], [14, 0], [0, 14], [-14, 0], [10, -10], [10, 10], [-10, 10], [-10, -10]] as const;
+  const pick = (cx: number, cy: number, touch = false) => {
+    const rect = root.getBoundingClientRect(); if (!rect.width || !rect.height) return -1;
+    camera.updateMatrixWorld();
+    let info = pickAt(cx, cy, rect);
+    if (!info && touch) for (const [ox, oy] of TOUCH_RING) { info = pickAt(cx + ox, cy + oy, rect); if (info) break; }
     pickK = info?.k ?? 0;
     return info ? info.index : -1;
   };
 
-  let focusIndex = -1; let focusK = 0; let focusBlend = 0; let pieceClock = 0;
+  // Moving in on a painting: a timed ease (gentler and a little longer on touch), so it never lurches. A tap on
+  // another painting mid-move glides over to it (the target position is smoothed) instead of jumping.
+  const FOCUS_IN_S = reducedMotion ? 0.12 : mobile ? 1.35 : 1.05;
+  const FOCUS_OUT_S = reducedMotion ? 0.12 : 0.9;
+  let focusIndex = -1; let focusK = 0; let focusT = 0; let pieceClock = 0;
   const focusPos = new THREE.Vector3(); const focusLook = new THREE.Vector3();
+  const focusPosCur = new THREE.Vector3(); const focusLookCur = new THREE.Vector3();
   const enterFocus = (index: number, k: number) => {
     const p = paintings[index]; const h = p.hang; const aw = p.art.scale.x; const ah = p.art.scale.y;
     const tanV = Math.tan((camera.fov * Math.PI) / 360);
@@ -402,10 +393,12 @@ export function createFlowGallery(options: EngineOptions): FlowGalleryController
     const cp = layout.wallPoint(h.s + k * LOOP, h.side, dist);
     focusPos.set(cp.x, HANG_Y, cp.z);
     const wp = layout.wallPoint(h.s + k * LOOP, h.side, 0.07); focusLook.set(wp.x, HANG_Y, wp.z);
+    if (focusT < 0.001) { focusPosCur.copy(focusPos); focusLookCur.copy(focusLook); }
+    if (index !== focusIndex) onPiece(null);
     focusIndex = index; focusK = k; setHover(-1, 0, 0); onFocus(index);
   };
   const leaveFocus = () => { if (focusIndex < 0) return; focusIndex = -1; onFocus(-1); onPiece(null); };
-  let drag: { id: number; sx: number; sy: number; x: number; y: number; t: number; v: number; moved: boolean } | null = null;
+  let drag: { id: number; type: string; sx: number; sy: number; x: number; y: number; t0: number; t: number; v: number; moved: boolean } | null = null;
   let hoverIndex = -1; let hoverX = 0; let hoverY = 0; let lastPick = 0;
   const mouse = { x: 0, y: 0, on: false };
   const setHover = (index: number, x: number, y: number) => {
@@ -414,9 +407,13 @@ export function createFlowGallery(options: EngineOptions): FlowGalleryController
     hoverIndex = index; hoverX = x; hoverY = y;
     onHover(index >= 0 ? { index, x: x - root.getBoundingClientRect().left, y: y - root.getBoundingClientRect().top } : null);
   };
+  // Anything marked as overlay UI (buttons, links, the caption, the top bar) never starts a walk or a pick.
+  const OVERLAY = "button, a, input, select, textarea, [data-cf-overlay], [data-cf-ui]";
+  const onOverlay = (event: Event) => Boolean((event.target as Element | null)?.closest?.(OVERLAY));
   const onDown = (event: PointerEvent) => {
-    if (!interactive || event.button !== 0 || (event.target as HTMLElement).closest("button, a, [data-cf-overlay]")) return;
-    drag = { id: event.pointerId, sx: event.clientX, sy: event.clientY, x: event.clientX, y: event.clientY, t: performance.now(), v: 0, moved: false };
+    if (!interactive || event.button !== 0 || !event.isPrimary || onOverlay(event)) return;
+    const now = performance.now();
+    drag = { id: event.pointerId, type: event.pointerType, sx: event.clientX, sy: event.clientY, x: event.clientX, y: event.clientY, t0: now, t: now, v: 0, moved: false };
   };
   const onMove = (event: PointerEvent) => {
     if (!interactive) return;
@@ -424,39 +421,48 @@ export function createFlowGallery(options: EngineOptions): FlowGalleryController
       const rect = root.getBoundingClientRect();
       mouse.x = ((event.clientX - rect.left) / Math.max(1, rect.width)) * 2 - 1; mouse.y = ((event.clientY - rect.top) / Math.max(1, rect.height)) * 2 - 1; mouse.on = true;
       const now = performance.now();
-      if (now - lastPick > 70 && !(event.target as HTMLElement).closest("button, a, [data-cf-overlay]")) { lastPick = now; setHover(pick(event.clientX, event.clientY), event.clientX, event.clientY); }
+      if (now - lastPick > 70) { lastPick = now; setHover(onOverlay(event) ? -1 : pick(event.clientX, event.clientY), event.clientX, event.clientY); }
       return;
     }
     if (!drag || drag.id !== event.pointerId) return;
     const dx = event.clientX - drag.x; const dy = event.clientY - drag.y; drag.x = event.clientX; drag.y = event.clientY;
-    if (!drag.moved && Math.hypot(event.clientX - drag.sx, event.clientY - drag.sy) < 7) return;
-    if (!drag.moved) { drag.moved = true; setHover(-1, 0, 0); if (focusIndex >= 0) leaveFocus(); }
-    const now = performance.now(); const ds = -(Math.abs(dy) > Math.abs(dx) ? dy : dx) * 0.016 * WALK_SENSITIVITY * SCROLL_DIRECTION;
+    const now = performance.now();
+    if (!drag.moved && !isDragStart(drag.type, Math.hypot(event.clientX - drag.sx, event.clientY - drag.sy), now - drag.t0)) return;
+    if (!drag.moved) { drag.moved = true; drag.t = now; setHover(-1, 0, 0); if (focusIndex >= 0) leaveFocus(); }
+    const ds = -(Math.abs(dy) > Math.abs(dx) ? dy : dx) * 0.016 * WALK_SENSITIVITY * SCROLL_DIRECTION;
     drag.v = drag.v * 0.6 + (ds / Math.max(0.008, (now - drag.t) / 1000)) * 0.4; drag.t = now;
     nudge(ds);
   };
-  const onUp = (event: PointerEvent) => {
+  const release = (event: PointerEvent, cancelled: boolean) => {
     if (!drag || drag.id !== event.pointerId) return;
     const finished = drag; drag = null;
     if (!interactive) return;
-    if (!finished.moved) {
-      const index = pick(event.clientX, event.clientY);
-      if (index < 0) { if (focusIndex >= 0) leaveFocus(); setHover(-1, 0, 0); return; }
-      // touch: first tap shows "Look closer" near the piece, second tap moves in. Mouse: hover already showed it.
-      if (event.pointerType !== "mouse" && hoverIndex !== index && focusIndex !== index) { setHover(index, event.clientX, event.clientY); return; }
-      enterFocus(index, pickK); return;
+    const now = performance.now();
+    const kind = classifyRelease({ pointerType: finished.type, dragged: finished.moved, distance: Math.hypot(event.clientX - finished.sx, event.clientY - finished.sy), durationMs: now - finished.t0, cancelled });
+    if (kind === "drag") {
+      if (!cancelled && !reducedMotion && Math.abs(finished.v) > 0.6 && now - finished.t < 90) nudge(clamp(finished.v * 0.38, -6, 6)); // swipe inertia
+      return;
     }
-    if (!reducedMotion && Math.abs(finished.v) > 0.6 && performance.now() - finished.t < 90) nudge(clamp(finished.v * 0.38, -6, 6)); // swipe inertia
+    if (kind !== "tap") return;
+    const touch = finished.type !== "mouse";
+    const index = pick(finished.sx, finished.sy, touch); // where the press began: the finger may have wobbled
+    if (index < 0) { if (focusIndex >= 0) leaveFocus(); setHover(-1, 0, 0); return; }
+    // One tap or click moves in. (Mouse: hovering already showed "Look closer"; touch has no hover step.)
+    onTap?.({ x: finished.sx - root.getBoundingClientRect().left, y: finished.sy - root.getBoundingClientRect().top });
+    enterFocus(index, pickK);
   };
+  const onUp = (event: PointerEvent) => release(event, false);
+  const onCancel = (event: PointerEvent) => release(event, true);
   const onLeave = () => { mouse.on = false; setHover(-1, 0, 0); };
   root.addEventListener("wheel", onWheel, { passive: false });
   root.addEventListener("pointerdown", onDown); root.addEventListener("pointerleave", onLeave);
-  window.addEventListener("pointermove", onMove); window.addEventListener("pointerup", onUp); window.addEventListener("pointercancel", onUp);
-  cleanups.push(() => { root.removeEventListener("wheel", onWheel); root.removeEventListener("pointerdown", onDown); root.removeEventListener("pointerleave", onLeave); window.removeEventListener("pointermove", onMove); window.removeEventListener("pointerup", onUp); window.removeEventListener("pointercancel", onUp); root.style.cursor = ""; });
+  window.addEventListener("pointermove", onMove); window.addEventListener("pointerup", onUp); window.addEventListener("pointercancel", onCancel);
+  cleanups.push(() => { root.removeEventListener("wheel", onWheel); root.removeEventListener("pointerdown", onDown); root.removeEventListener("pointerleave", onLeave); window.removeEventListener("pointermove", onMove); window.removeEventListener("pointerup", onUp); window.removeEventListener("pointercancel", onCancel); root.style.cursor = ""; });
 
   // ---- resize / context loss ----------------------------------------------------------------
   const resize = () => {
     const w = Math.max(1, root.clientWidth); const h = Math.max(1, root.clientHeight);
+    renderer.setPixelRatio(governor.ratio(w, h, window.devicePixelRatio || 1));
     renderer.setSize(w, h, false); camera.aspect = w / h; camera.fov = camera.aspect < 1 ? 78 : 58; camera.updateProjectionMatrix();
     dustMaterial.uniforms.uScale.value = (h * renderer.getPixelRatio()) / 2;
   };
@@ -465,16 +471,37 @@ export function createFlowGallery(options: EngineOptions): FlowGalleryController
   canvas.addEventListener("webglcontextlost", onLost); cleanups.push(() => canvas.removeEventListener("webglcontextlost", onLost));
 
   // ---- frame loop ---------------------------------------------------------------------------
-  let last = performance.now(); let ratio = Math.min(window.devicePixelRatio || 1, maxRatio); let frames = 0; let frameTime = 0; let throttled = false; let maintainClock = 0; let lastWing = -1; let lastFocus = -2; let reported = false; let elapsed = 0;
+  let last = performance.now(); let throttled = false; let maintainClock = 0; let lastWing = -1; let lastFocus = -2; let elapsed = 0; let warm = false;
   let lowPower = false; let prevS = 0; let walk = 0; let warpLevel = 0;
-  const nearestFour = () => { const idx = layout.hangings.map((h, i) => [Math.abs(circ(h.s - sCur)), i] as const).sort((a, b) => a[0] - b[0]).slice(0, 4).map((e) => e[1]); while (idx.length < 4) idx.push(idx[0] ?? 0); return idx; };
+  // floor mirror slots: the shader mirrors 4 paintings. Slots are sticky: a painting keeps its slot while it
+  // fades out (MIRROR_FADE_S), and a newcomer takes a slot only once one is free and fades in, so a reflection
+  // never appears or vanishes at once. A painting reflects only once its texture is loaded (fading in too).
+  const MIRROR_FADE_S = 0.6;
+  const mirrorSlots: Array<{ index: number; w: number }> = [0, 1, 2, 3].map(() => ({ index: -1, w: 0 }));
+  const nearestFour = () => layout.hangings.map((h, i) => [Math.abs(circ(h.s - sCur)), i] as const).sort((a, b) => a[0] - b[0]).slice(0, 4).map((e) => e[1]);
+  const updateMirrorSlots = (dt: number) => {
+    const wanted = nearestFour();
+    const step = reducedMotion ? 1 : dt / MIRROR_FADE_S;
+    mirrorSlots.forEach((slot) => {
+      const p = slot.index >= 0 ? paintings[slot.index] : null;
+      const target = p && wanted.includes(slot.index) && p.state === "loaded" && p.texture ? 1 : 0;
+      slot.w = target > slot.w ? Math.min(target, slot.w + step) : Math.max(target, slot.w - step);
+      if (slot.w === 0 && target === 0) slot.index = -1;
+    });
+    wanted.forEach((index) => {
+      if (mirrorSlots.some((slot) => slot.index === index)) return;
+      const free = mirrorSlots.find((slot) => slot.index < 0);
+      if (free) { free.index = index; free.w = 0; }
+    });
+  };
   const ahead = new THREE.Vector3(); const paintPos = new THREE.Vector3(); const camPos = new THREE.Vector3();
   const nearestHanging = () => { let best = -1; let bd = Infinity; layout.hangings.forEach((h, i) => { const d = Math.abs(circ(h.s - sCur)); if (d < bd) { bd = d; best = i; } }); return { index: best, dist: bd }; };
 
   const frame = (now: number) => {
     raf = requestAnimationFrame(frame);
-    if (disposed || document.hidden) { last = now; return; }
-    const dt = Math.min(0.05, (now - last) / 1000); last = now; elapsed += dt;
+    if (disposed || document.hidden || !warm) { last = now; return; }
+    const rawDt = (now - last) / 1000;
+    const dt = Math.min(0.05, rawDt); last = now; elapsed += dt;
     sCur += (sTarget - sCur) * (1 - Math.exp(-dt * (reducedMotion ? 16 : WALK_RESPONSE)));
     if (Math.abs(sTarget - sCur) < 0.0005) sCur = sTarget;
     // the hall is a loop: wrapping position (and everything tied to it) is invisible because the hall is duplicated past the seam
@@ -482,6 +509,9 @@ export function createFlowGallery(options: EngineOptions): FlowGalleryController
       const dirW = sCur >= LOOP ? -1 : 1;
       sCur += dirW * LOOP; sTarget += dirW * LOOP; prevS += dirW * LOOP; wraps -= dirW;
       lookCur.x += dirW * layout.shift.dx; lookCur.z += dirW * layout.shift.dz;
+      // the focus target lives in world space: move it into the same copy of the hall
+      for (const v of [focusPos, focusLook, focusPosCur, focusLookCur]) { v.x += dirW * layout.shift.dx; v.z += dirW * layout.shift.dz; }
+      focusK += dirW;
     }
 
     const ws = layout.wingState(sCur); const wing = ws.wing;
@@ -522,30 +552,34 @@ export function createFlowGallery(options: EngineOptions): FlowGalleryController
     warpU.value = reducedMotion || warpLevel < 0.004 ? 0 : warpLevel * WARP_ON_WALK;
     if (!reducedMotion) warpTU.value += clamp(vel / 2.4, -1.5, 1.5) * dt * 1.6;
     if (!reducedMotion) { waterTimeU.value += dt * (1 + 1.6 * agitU.value * WATER_AGITATION); }
-    // floor mirror: the four nearest paintings are mirrored (their real texture when loaded, else a glow in their colour)
+    // floor mirror: the nearest paintings, crossfaded in and out (see updateMirrorSlots)
     floorMaterial.uniforms.uWalk.value = reducedMotion ? 0 : walk;
     floorMaterial.uniforms.uM.value = smoothstep(-skyUniforms.uSoft.value, skyUniforms.uSoft.value, (sCur - boundary) * dir); // wing palette crossfade at the visitor
-    nearestFour().forEach((idx, k) => {
-      const pp = paintings[idx]; const wp = layout.wallPoint(copyNear(pp.hang.s, sCur), pp.hang.side, 0.07);
-      mirror.uPC.value[k].set(wp.x, wp.z, wp.nx, wp.nz); mirror.uPS.value[k].set(pp.art.scale.x, pp.art.scale.y, 1);
-      const live = pp.state === "loaded" && pp.texture;
-      mirror.uPHas.value[k] = live ? 2 : pp.hasImage ? 1 : 0;
-      mirror.uGlowCol.value[k].copy(pp.glow);
-      (mirror[`uPT${k}` as "uPT0"] as { value: THREE.Texture | null }).value = live ? pp.texture : null;
+    updateMirrorSlots(dt);
+    mirrorSlots.forEach((slot, k) => {
+      const pp = slot.index >= 0 ? paintings[slot.index] : null;
+      const live = Boolean(pp && pp.state === "loaded" && pp.texture);
+      if (pp) {
+        // nearest copy of the hall, recomputed every frame, so the reflection follows the painting across the loop seam
+        const wp = layout.wallPoint(copyNear(pp.hang.s, sCur), pp.hang.side, 0.07);
+        mirror.uPC.value[k].set(wp.x, wp.z, wp.nx, wp.nz); mirror.uPS.value[k].set(pp.art.scale.x, pp.art.scale.y, 1);
+      }
+      mirror.uPHas.value[k] = live ? 2 : 0;
+      mirror.uPW.value[k] = live ? slot.w : 0;
+      (mirror[`uPT${k}` as "uPT0"] as { value: THREE.Texture | null }).value = live && pp ? pp.texture : null;
     });
     if (dustCount) updateDust(reducedMotion ? 0 : elapsed);
     if (!reducedMotion) labelMeshes.forEach((m, i) => { m.position.y = 3.05 + Math.sin(elapsed * 0.6 + i) * 0.04; });
 
-    // adaptive quality: if the device cannot hold ~35fps, drop filament octaves first, then resolution, then starlight
-    frames += 1; frameTime += dt;
-    if (frames >= 90) {
-      const avg = frameTime / frames; frames = 0; frameTime = 0;
-      if (elapsed > 4 && avg > 0.029) {
-        lowPower = true;
-        if (skyUniforms.uFilOct.value > 3) skyUniforms.uFilOct.value -= 1;
-        else if (ratio > 0.75) { ratio = Math.max(0.75, ratio * 0.85); renderer.setPixelRatio(ratio); resize(); }
-        else if (!throttled && dustCount) { throttled = true; dustGeometry.setDrawRange(0, Math.floor(dustCount * 0.35)); }
-      }
+    // adaptive quality (lib/render-budget.ts): fast frames step the render resolution up within the pixel budget;
+    // slow frames drop filament octaves first, then resolution, then starlight
+    const verdict = governor.sample(rawDt);
+    if (verdict === "up" && governor.stepUp()) resize();
+    else if (verdict === "down") {
+      lowPower = true;
+      if (skyUniforms.uFilOct.value > 3) skyUniforms.uFilOct.value -= 1;
+      else if (governor.stepDown()) resize();
+      else if (!throttled && dustCount) { throttled = true; dustGeometry.setDrawRange(0, Math.floor(dustCount * 0.35)); }
     }
 
     // camera: faces down the corridor and only follows the path's curve. The one exception is the
@@ -555,11 +589,13 @@ export function createFlowGallery(options: EngineOptions): FlowGalleryController
     skyUniforms.uFwd.value.set(Math.sin(p0.h), 0, -Math.cos(p0.h));
     ahead.set(p1.x, CORRIDOR.eye, p1.z);
     camPos.set(p0.x, CORRIDOR.eye, p0.z);
-    focusBlend += ((focusIndex >= 0 ? 1 : 0) - focusBlend) * (1 - Math.exp(-dt * (reducedMotion ? 20 : 3.2)));
-    if (focusBlend > 0.002) {
-      const e = focusBlend * focusBlend * (3 - 2 * focusBlend);
-      camPos.lerp(focusPos, e);
-      if (focusIndex >= 0) ahead.lerp(focusLook, e); else ahead.lerp(focusLook, e);
+    focusT = focusIndex >= 0 ? Math.min(1, focusT + dt / FOCUS_IN_S) : Math.max(0, focusT - dt / FOCUS_OUT_S);
+    if (focusT > 0) {
+      const glide = 1 - Math.exp(-dt * 4); // switching paintings mid-move: glide to the new target
+      focusPosCur.lerp(focusPos, glide); focusLookCur.lerp(focusLook, glide);
+      const e = focusT * focusT * focusT * (focusT * (focusT * 6 - 15) + 10); // smootherstep: no jolt at either end
+      camPos.lerp(focusPosCur, e);
+      ahead.lerp(focusLookCur, e);
     }
     camera.position.copy(camPos); backdrop.position.copy(camPos);
     // continuous travel for the cloud parallax: unwrap the loop (each period is a pure translation by layout.shift)
@@ -568,16 +604,41 @@ export function createFlowGallery(options: EngineOptions): FlowGalleryController
     camera.lookAt(lookCur);
     // "View piece" anchor: just below the framed painting once the camera has arrived
     pieceClock += dt;
-    if (focusIndex >= 0 && focusBlend > 0.9 && pieceClock > 0.05) {
+    if (focusIndex >= 0 && focusT > 0.92 && pieceClock > 0.05) {
       pieceClock = 0; const pp = paintings[focusIndex]; const wp = layout.wallPoint(pp.hang.s + focusK * LOOP, pp.hang.side, 0.07);
       const v = new THREE.Vector3(wp.x, HANG_Y - pp.art.scale.y / 2 - 0.12, wp.z).project(camera);
       onPiece({ x: ((v.x + 1) / 2) * root.clientWidth, y: ((1 - v.y) / 2) * root.clientHeight });
     }
     renderer.render(scene, camera);
-    if (!reported) { reported = true; onReady(); }
+  };
+
+  // ---- warm-up: everything the first view needs happens behind the splash, then onReady --------------------
+  // Shaders are compiled (in parallel where the browser supports it) and the nearest paintings ahead are
+  // downloaded, decoded and uploaded before the first frame, so neither the compile stall nor texture pop-in
+  // is visible. Capped at WARM_MAX_MS so a slow image can never keep the gallery closed.
+  const WARM_MAX_MS = 8000;
+  const WARM_PAINTINGS = 4;
+  const nearestAhead = () => paintings.filter((p) => p.hasImage).sort((a, b) => aheadRank(a.hang.s) - aheadRank(b.hang.s)).slice(0, WARM_PAINTINGS);
+  const warmUp = async () => {
+    const startedAt = performance.now();
+    const deadline = new Promise<void>((resolve) => window.setTimeout(resolve, WARM_MAX_MS));
+    resize();
+    const p0 = layout.pointAt(sCur); const p1 = layout.pointAt(sCur + 3.4);
+    camera.position.set(p0.x, CORRIDOR.eye, p0.z); camera.lookAt(p1.x, CORRIDOR.eye, p1.z); camera.updateMatrixWorld();
+    await Promise.race([Promise.all(labelsReady).then(() => undefined), deadline]); // signs are part of the scene to compile
+    if (disposed) return;
+    try { await Promise.race([renderer.compileAsync(scene, camera), deadline]); } catch { renderer.compile(scene, camera); }
+    const first = nearestAhead();
+    while (!disposed && performance.now() - startedAt < WARM_MAX_MS && first.some((p) => p.state !== "loaded" && p.state !== "failed")) {
+      await new Promise((resolve) => window.setTimeout(resolve, 60));
+    }
+    if (disposed) return;
+    warm = true; last = performance.now();
+    frame(last); // first frame now, so the canvas has content when it fades in
+    onReady();
   };
   maintain(0);
-  raf = requestAnimationFrame(frame);
+  void warmUp().catch((error) => { if (!disposed) onFail(error); });
 
   return {
     step,

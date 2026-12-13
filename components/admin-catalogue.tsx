@@ -8,6 +8,10 @@ import { createClient } from "../lib/supabase/client";
 import type { Series, Work, WorkImage, WorkStatus } from "../lib/supabase/types";
 import { Hint } from "./studio-hint";
 import { deleteCatalogueWork, uploadArtworkImage } from "../app/actions/admin-catalogue";
+import { refreshPublicCatalogue } from "../app/actions/public-cache";
+
+// Edits below write from the browser; afterwards the cached public pages (/ and /shop) are refreshed at once.
+const syncPublicPages = () => { void refreshPublicCatalogue().catch(() => undefined); };
 
 export type AdminCatalogueImage = Pick<WorkImage, "id" | "work_id" | "storage_path" | "alt" | "display_order" | "is_primary"> & { url: string };
 export type AdminCatalogueSeries = Pick<Series, "id" | "name" | "slug" | "year">;
@@ -69,6 +73,7 @@ export default function CatalogueAdmin({ initialWorks, initialSeries }: { initia
     setError("");
     const { error: updateError } = await supabase.from("works").update({ status }).eq("id", id);
     if (updateError) return setError("Could not update that work.");
+    syncPublicPages();
     setWorks((current) => current.map((work) => work.id === id ? { ...work, status } : work));
   }
 
@@ -90,6 +95,7 @@ export default function CatalogueAdmin({ initialWorks, initialSeries }: { initia
       return supabase.from("works").update(payloadForBatch).eq("id", id);
     });
     const results = await Promise.all(updates);
+    syncPublicPages(); // some may have succeeded even if one failed
     const failed = results.find((result) => result.error);
     if (failed?.error) setError("Some works could not be updated.");
     else {
@@ -122,6 +128,7 @@ export default function CatalogueAdmin({ initialWorks, initialSeries }: { initia
     if (!supabase) return setError("Supabase is not configured.");
     setBusy(true); setError(""); setMessage("");
     const results = await Promise.all(changed.map((item) => supabase.from("works").update(item.payload).eq("id", item.work.id)));
+    syncPublicPages();
     if (results.some((result) => result.error)) {
       setError("Some work details could not be saved.");
     } else {

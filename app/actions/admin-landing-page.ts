@@ -1,6 +1,7 @@
 "use server";
 
 import { createClient } from "../../lib/supabase/server";
+import { refreshPublicPages } from "../../lib/public-cache";
 import { convertHeicToJpeg, isHeicFile } from "../../lib/server-image-conversion";
 import { imageContentType, imageExtension, isCompatibleImageType, supportedImageExtensions } from "../../lib/image-types";
 import type { LandingItemType, LandingMedia, LandingSectionKey } from "../../lib/supabase/types";
@@ -20,7 +21,9 @@ export async function updateLandingSection(input: SectionInput) {
   if (!auth.ok) return auth;
   if (!UUID_PATTERN.test(input.sectionId) || !isSectionKey(input.sectionKey)) return { ok: false, error: "Invalid landing section." };
   const { error } = await auth.supabase.from("landing_sections").update({ eyebrow: clean(input.eyebrow, 160), title: clean(input.title, 240), body: clean(input.body, 4000), is_published: Boolean(input.isPublished) }).eq("id", input.sectionId).eq("section_key", input.sectionKey);
-  return error ? { ok: false, error: "Could not save that section." } : { ok: true };
+  if (error) return { ok: false, error: "Could not save that section." };
+  refreshPublicPages();
+  return { ok: true };
 }
 
 export async function upsertLandingItem(input: ItemInput) {
@@ -38,7 +41,9 @@ export async function upsertLandingItem(input: ItemInput) {
   const media = normalizeMedia(input.media, input.sectionKey, input.itemType);
   if (!media.ok) return media;
   const { data, error } = await auth.supabase.from("landing_items").upsert({ id: input.id, section_id: input.sectionId, item_type: input.itemType, eyebrow: clean(input.eyebrow, 160), title: clean(input.title, 240), subtitle: clean(input.subtitle, 500), body: clean(input.body, 4000), source: clean(input.source, 240), link_url: clean(input.linkUrl, 1000), link_label: clean(input.linkLabel, 240), media: media.value, display_order: Math.max(0, Math.floor(input.displayOrder)), is_published: Boolean(input.isPublished) }).select("created_at").single();
-  return error || !data ? { ok: false, error: "Could not save that landing entry." } : { ok: true, createdAt: data.created_at };
+  if (error || !data) return { ok: false, error: "Could not save that landing entry." };
+  refreshPublicPages();
+  return { ok: true, createdAt: data.created_at };
 }
 
 export async function deleteLandingItem(itemId: string) {
@@ -49,6 +54,7 @@ export async function deleteLandingItem(itemId: string) {
   if (readError || !entry) return { ok: false, error: "That landing entry could not be found." };
   const { error } = await auth.supabase.from("landing_items").delete().eq("id", itemId);
   if (error) return { ok: false, error: "Could not remove that landing entry." };
+  refreshPublicPages();
   const paths = normalizeStoredPaths(entry.media);
   if (paths.length) await auth.supabase.storage.from("artwork").remove(paths);
   return { ok: true };
@@ -61,7 +67,9 @@ export async function reorderLandingItems(sectionId: string, orderedIds: string[
   const { data: rows, error: readError } = await auth.supabase.from("landing_items").select("id").eq("section_id", sectionId);
   if (readError || new Set(rows?.map((row) => row.id)).size !== orderedIds.length || rows?.some((row) => !orderedIds.includes(row.id))) return { ok: false, error: "The landing entries changed. Refresh and try again." };
   const results = await Promise.all(orderedIds.map((id, index) => auth.supabase.from("landing_items").update({ display_order: index }).eq("id", id).eq("section_id", sectionId)));
-  return results.some((result) => result.error) ? { ok: false, error: "Could not reorder that section." } : { ok: true };
+  if (results.some((result) => result.error)) return { ok: false, error: "Could not reorder that section." };
+  refreshPublicPages();
+  return { ok: true };
 }
 
 export async function uploadLandingImage(input: { sectionKey: LandingSectionKey; file: File }) {

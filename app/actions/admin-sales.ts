@@ -1,6 +1,7 @@
 "use server";
 
 import { createClient } from "../../lib/supabase/server";
+import { refreshPublicPages } from "../../lib/public-cache";
 import type { OrderStatus, PackageType } from "../../lib/supabase/types";
 
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -49,6 +50,7 @@ export async function recordSale(input: SaleInput) {
     p_shipment: input.shipment ?? null,
   });
   if (error || !data) throw new Error(error?.message === "Work is not available for sale." ? error.message : "Could not record the sale.");
+  refreshPublicPages(); // the work's status changes on the public pages
   return { orderId: data.order_id, customerId: data.customer_id };
 }
 
@@ -60,7 +62,9 @@ export async function updateOrderStatus(orderId: string, status: OrderStatus) {
   if (!isAdmin) return { ok: false, error: "Not authorized." };
   if (status === "cancelled") {
     const { error } = await supabase.rpc("cancel_order", { p_order_id: orderId });
-    return error ? { ok: false, error: "Could not cancel that order." } : { ok: true };
+    if (error) return { ok: false, error: "Could not cancel that order." };
+    refreshPublicPages(); // cancelling can make the work available again
+    return { ok: true };
   }
   const { error } = await supabase.from("orders").update({ order_status: status }).eq("id", orderId);
   return error ? { ok: false, error: "Could not update order status." } : { ok: true };

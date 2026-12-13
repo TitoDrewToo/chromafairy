@@ -41,3 +41,8 @@ export const STAR_DENSITY = 0.35;
 export const SPARKLE_STARS = 0.1;
 /** Faint radial speed streaks while walking; they fade within ~2s of stopping. 0 = off. */
 export const WARP_ON_WALK = 0.5;
+
+// ---- signs ----
+/** The floating "Welcome · Chroma Fairy / <first wing>" sign at the start of the hall. The "Entering · <Series>"
+ *  signs at later wings are unaffected. Set to true to bring the welcome sign back. */
+export const SHOW_WELCOME_SIGN = false;
