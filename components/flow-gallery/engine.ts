@@ -5,7 +5,7 @@ import { getArtworkTransformUrl } from "../../lib/catalogue";
 import { blendPalettes, DEFAULT_PALETTE, extractSwatches, type RGB, type Swatch } from "../../lib/flow-gallery/palette";
 import { CORRIDOR, type Hanging, type Layout } from "../../lib/flow-gallery/layout";
 import { BACKDROP_FRAGMENT, BACKDROP_VERTEX, DUST_FRAGMENT, DUST_VERTEX, PAINTING_FRAGMENT, PAINTING_VERTEX } from "./shaders";
-import { CLOUD_AMOUNT, CLOUD_DRIFT, CLOUD_PARALLAX, CLOUD_SCALE, DUST_LANES, FILAMENT_AMOUNT, FLOOR_DARKNESS, FLOOR_REFLECTION, PAINTING_FLOW_AMPLITUDE, SCROLL_DIRECTION, SKY_BRIGHTNESS, SKY_SATURATION, SPARKLE_STARS, STAR_DENSITY, WALK_RESPONSE, WALK_SENSITIVITY, WARP_ON_WALK, WATER_AGITATION, WATER_RIPPLE_STRENGTH } from "./tuning";
+import { CLOUD_AMOUNT, CLOUD_DRIFT, CLOUD_PARALLAX, CLOUD_SCALE, DUST_LANES, FILAMENT_AMOUNT, FLOOR_DARKNESS, FLOOR_REFLECTION, PAINTING_FLOW_AMPLITUDE, SCROLL_DIRECTION, SHOW_WELCOME_SIGN, SKY_BRIGHTNESS, SKY_SATURATION, SPARKLE_STARS, STAR_DENSITY, WALK_RESPONSE, WALK_SENSITIVITY, WARP_ON_WALK, WATER_AGITATION, WATER_RIPPLE_STRENGTH } from "./tuning";
 
 export type EngineState = { wing: number; focus: number };
 
@@ -272,6 +272,7 @@ export function createFlowGallery(options: EngineOptions): FlowGalleryController
   // ---- hanging signs -----------------------------------------------------------------------
   const labelMeshes: THREE.Mesh[] = [];
   layout.wings.forEach((wing) => {
+    if (wing.index === 0 && !SHOW_WELCOME_SIGN) return; // the opening sign is off (tuning.ts); later wings keep their "Entering" signs
     void makeLabelTexture(wing.index === 0 ? "Welcome · Chroma Fairy" : "Entering", wing.name).then((texture) => {
       if (disposed) { texture.dispose(); return; }
       disposables.push(texture);
