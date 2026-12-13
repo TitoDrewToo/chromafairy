@@ -498,7 +498,22 @@ export function createFlowGallery(options: EngineOptions): FlowGalleryController
     });
   };
   const ahead = new THREE.Vector3(); const paintPos = new THREE.Vector3(); const camPos = new THREE.Vector3();
-  const nearestHanging = () => { let best = -1; let bd = Infinity; layout.hangings.forEach((h, i) => { const d = Math.abs(circ(h.s - sCur)); if (d < bd) { bd = d; best = i; } }); return { index: best, dist: bd }; };
+  // The caption names the painting you can actually see: the closest one whose centre is on screen (camera from the
+  // last frame). Nearest-along-the-path labelled a painting you had just drawn level with, already off screen.
+  const labelPt = new THREE.Vector3();
+  const visibleHanging = () => {
+    let best = -1; let bd = Infinity;
+    layout.hangings.forEach((h, i) => {
+      const ds = circ(h.s - sCur); if (Math.abs(ds) > 9) return;
+      const p = layout.wallPoint(sCur + ds, h.side, 0);
+      labelPt.set(p.x, HANG_Y, p.z);
+      const dist = labelPt.distanceTo(camera.position);
+      labelPt.project(camera);
+      if (labelPt.z < -1 || labelPt.z > 1 || Math.abs(labelPt.x) > 0.78 || Math.abs(labelPt.y) > 0.95) return;
+      if (dist < bd) { bd = dist; best = i; }
+    });
+    return { index: best, dist: bd };
+  };
 
   const frame = (now: number) => {
     raf = requestAnimationFrame(frame);
@@ -526,7 +541,7 @@ export function createFlowGallery(options: EngineOptions): FlowGalleryController
     }
 
     const ws = layout.wingState(sCur); const wing = ws.wing;
-    const near = nearestHanging(); const focus = near.index >= 0 && near.dist < 1.7 ? near.index : -1;
+    const near = visibleHanging(); const focus = near.index >= 0 && near.dist < 6.5 ? near.index : -1;
     if (wing !== lastWing || focus !== lastFocus) { lastWing = wing; lastFocus = focus; onState({ wing, focus }); }
     maintainClock += dt; if (maintainClock > 0.3) { maintainClock = 0; maintain(wing); }
 
