@@ -7,7 +7,7 @@ import { CORRIDOR, type Hanging, type Layout } from "../../lib/flow-gallery/layo
 import { createResolutionGovernor } from "../../lib/render-budget";
 import { classifyRelease, isDragStart } from "./gesture";
 import { BACKDROP_FRAGMENT, BACKDROP_VERTEX, DUST_FRAGMENT, DUST_VERTEX, PAINTING_FRAGMENT, PAINTING_VERTEX } from "./shaders";
-import { CLOUD_AMOUNT, CLOUD_DRIFT, CLOUD_PARALLAX, CLOUD_SCALE, DUST_LANES, FILAMENT_AMOUNT, FLOOR_DARKNESS, FLOOR_REFLECTION, PAINTING_FLOW_AMPLITUDE, SCROLL_DIRECTION, SHOW_WELCOME_SIGN, SKY_BRIGHTNESS, SKY_SATURATION, SPARKLE_STARS, STAR_DENSITY, WALK_RESPONSE, WALK_SENSITIVITY, WARP_ON_WALK, WATER_AGITATION, WATER_RIPPLE_STRENGTH } from "./tuning";
+import { CLOUD_AMOUNT, CLOUD_DRIFT, CLOUD_PARALLAX, CLOUD_SCALE, DUST_LANES, FILAMENT_AMOUNT, FLOOR_DARKNESS, FLOOR_REFLECTION, PAINTING_FLOW_AMPLITUDE, SCROLL_DIRECTION, SHOW_WELCOME_SIGN, SKY_BRIGHTNESS, SKY_SATURATION, SPARKLE_STARS, STAR_DENSITY, WALK_MAX_LEAD, WALK_MAX_SPEED, WALK_RESPONSE, WALK_SENSITIVITY, WARP_ON_WALK, WATER_AGITATION, WATER_RIPPLE_STRENGTH } from "./tuning";
 
 export type EngineState = { wing: number; focus: number };
 
@@ -329,14 +329,17 @@ export function createFlowGallery(options: EngineOptions): FlowGalleryController
 
   // ---- navigation ---------------------------------------------------------------------------
   let sCur = 0; let sTarget = 0; let wraps = 0; let interactive = true; let viewing = -1;
-  const lookCur = new THREE.Vector3(); let lookInit = false;
+  // camera heading is smoothed as a direction, never as a point in space: a look-at point can fall behind a
+  // fast-moving camera and spin the view (the old strong-swipe glitch)
+  const lookDir = new THREE.Vector3(); const wantDir = new THREE.Vector3(); let lookInit = false;
+  let sVel = 0; // walking speed along the path (units/s), capped and eased so strong swipes stay smooth
   const stops = [-1, 0, 1].flatMap((k) => layout.hangings.map((h) => h.s + k * LOOP)).sort((a, b) => a - b);
   const step = (dir: 1 | -1) => {
     leaveFocus();
     if (dir > 0) sTarget = stops.find((st) => st > sTarget + 0.35) ?? sTarget + 4;
     else sTarget = [...stops].reverse().find((st) => st < sTarget - 0.35) ?? sTarget - 4;
   };
-  const nudge = (ds: number) => { sTarget = clamp(sTarget + ds, sCur - 14 * WALK_SENSITIVITY, sCur + 14 * WALK_SENSITIVITY); };
+  const nudge = (ds: number) => { sTarget = clamp(sTarget + ds, sCur - WALK_MAX_LEAD, sCur + WALK_MAX_LEAD); };
   const copyNear = (s0: number, ref: number) => s0 + LOOP * Math.round((ref - s0) / LOOP);
   const onWheel = (event: WheelEvent) => {
     if (!interactive || (event.target as HTMLElement | null)?.closest("[data-cf-overlay]")) return;
@@ -502,13 +505,21 @@ export function createFlowGallery(options: EngineOptions): FlowGalleryController
     if (disposed || document.hidden || !warm) { last = now; return; }
     const rawDt = (now - last) / 1000;
     const dt = Math.min(0.05, rawDt); last = now; elapsed += dt;
-    sCur += (sTarget - sCur) * (1 - Math.exp(-dt * (reducedMotion ? 16 : WALK_RESPONSE)));
-    if (Math.abs(sTarget - sCur) < 0.0005) sCur = sTarget;
+    {
+      // follow the target with an eased, speed-capped velocity: gentle scrolls feel the same as before, while a
+      // hard swipe accelerates up to WALK_MAX_SPEED and decelerates into place instead of jumping
+      const gap = sTarget - sCur;
+      const wantVel = reducedMotion ? gap / Math.max(dt, 0.001) : clamp(gap * WALK_RESPONSE, -WALK_MAX_SPEED, WALK_MAX_SPEED);
+      sVel = reducedMotion ? wantVel : sVel + (wantVel - sVel) * (1 - Math.exp(-dt * 9));
+      let stepS = sVel * dt;
+      if ((gap >= 0 && stepS > gap) || (gap <= 0 && stepS < gap)) { stepS = gap; sVel = 0; } // land on the target, never overshoot it (a reversal still eases through 0)
+      sCur += stepS;
+      if (Math.abs(sTarget - sCur) < 0.0005 && Math.abs(sVel) < 0.05) { sCur = sTarget; sVel = 0; }
+    }
     // the hall is a loop: wrapping position (and everything tied to it) is invisible because the hall is duplicated past the seam
     for (let guard = 0; guard < 4 && (sCur >= LOOP || sCur < 0); guard += 1) {
       const dirW = sCur >= LOOP ? -1 : 1;
       sCur += dirW * LOOP; sTarget += dirW * LOOP; prevS += dirW * LOOP; wraps -= dirW;
-      lookCur.x += dirW * layout.shift.dx; lookCur.z += dirW * layout.shift.dz;
       // the focus target lives in world space: move it into the same copy of the hall
       for (const v of [focusPos, focusLook, focusPosCur, focusLookCur]) { v.x += dirW * layout.shift.dx; v.z += dirW * layout.shift.dz; }
       focusK += dirW;
@@ -600,8 +611,10 @@ export function createFlowGallery(options: EngineOptions): FlowGalleryController
     camera.position.copy(camPos); backdrop.position.copy(camPos);
     // continuous travel for the cloud parallax: unwrap the loop (each period is a pure translation by layout.shift)
     skyUniforms.uDisp.value.set(camPos.x + wraps * layout.shift.dx, camPos.y, camPos.z + wraps * layout.shift.dz);
-    if (!lookInit) { lookCur.copy(ahead); lookInit = true; } else lookCur.lerp(ahead, 1 - Math.exp(-dt * (reducedMotion ? 20 : 6)));
-    camera.lookAt(lookCur);
+    wantDir.subVectors(ahead, camPos); if (wantDir.lengthSq() < 1e-6) wantDir.copy(lookDir); wantDir.normalize();
+    if (!lookInit) { lookDir.copy(wantDir); lookInit = true; }
+    else { lookDir.lerp(wantDir, 1 - Math.exp(-dt * (reducedMotion ? 20 : 7 + 0.6 * Math.abs(sVel)))); if (lookDir.lengthSq() < 1e-6) lookDir.copy(wantDir); lookDir.normalize(); }
+    camera.lookAt(camPos.x + lookDir.x, camPos.y + lookDir.y, camPos.z + lookDir.z);
     // "View piece" anchor: just below the framed painting once the camera has arrived
     pieceClock += dt;
     if (focusIndex >= 0 && focusT > 0.92 && pieceClock > 0.05) {

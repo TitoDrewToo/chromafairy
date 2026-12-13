@@ -13,6 +13,10 @@ export const SCROLL_DIRECTION = 1;
 export const WALK_SENSITIVITY = 1.6;
 /** How quickly the camera catches up with your scroll (4.2 = original glide, 6 = default, snappier). */
 export const WALK_RESPONSE = 6;
+/** Top walking speed in hall units per second. A hard swipe accelerates up to this and eases into place (raise for faster travel). */
+export const WALK_MAX_SPEED = 9;
+/** How far ahead of the camera input can queue up, in hall units. Keeps a burst of swipes from flinging the camera far away. */
+export const WALK_MAX_LEAD = 10;
 /** 0 = faintly tinted water, 1 = pure obsidian black floor. */
 export const FLOOR_DARKNESS = 0.96;
 /** Strength of the procedural mirror on the floor (deep sky and paintings). Raise if not obvious. */
