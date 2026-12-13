@@ -127,8 +127,16 @@ function makeHaloTexture() {
   const texture = new THREE.CanvasTexture(c); texture.colorSpace = THREE.SRGBColorSpace; return texture;
 }
 
+// The site's fonts come from next/font (app/fonts.ts) under generated family names, exposed as CSS variables.
+const fontFamily = (variable: string, fallback: string) => {
+  const value = typeof document === "undefined" ? "" : getComputedStyle(document.documentElement).getPropertyValue(variable).trim();
+  return value ? `${value}, ${fallback}` : fallback;
+};
+
 async function makeLabelTexture(kicker: string, title: string) {
-  try { await Promise.race([Promise.all([document.fonts.load('400 80px "Cormorant Garamond"'), document.fonts.load('400 26px "Jost"')]), new Promise((r) => setTimeout(r, 1500))]); } catch { /* fall back to system fonts */ }
+  const serif = fontFamily("--font-cormorant", "Georgia, serif");
+  const sans = fontFamily("--font-jost", "system-ui, sans-serif");
+  try { await Promise.race([Promise.all([document.fonts.load(`400 80px ${serif}`), document.fonts.load(`400 26px ${sans}`)]), new Promise((r) => setTimeout(r, 1500))]); } catch { /* fall back to system fonts */ }
   const c = document.createElement("canvas"); c.width = 1024; c.height = 256;
   const ctx = c.getContext("2d");
   if (ctx) {
@@ -137,11 +145,11 @@ async function makeLabelTexture(kicker: string, title: string) {
     ctx.fillStyle = g; ctx.fillRect(0, 0, 1024, 256);
     ctx.textAlign = "center"; ctx.textBaseline = "middle";
     (ctx as unknown as { letterSpacing?: string }).letterSpacing = "9px";
-    ctx.fillStyle = "rgba(231,206,150,0.95)"; ctx.font = '400 26px "Jost", system-ui, sans-serif';
+    ctx.fillStyle = "rgba(231,206,150,0.95)"; ctx.font = `400 26px ${sans}`;
     ctx.fillText(kicker.toUpperCase(), 512, 70);
     (ctx as unknown as { letterSpacing?: string }).letterSpacing = "1px";
-    let size = 92; ctx.font = `400 ${size}px "Cormorant Garamond", Georgia, serif`;
-    while (ctx.measureText(title).width > 900 && size > 36) { size -= 4; ctx.font = `400 ${size}px "Cormorant Garamond", Georgia, serif`; }
+    let size = 92; ctx.font = `400 ${size}px ${serif}`;
+    while (ctx.measureText(title).width > 900 && size > 36) { size -= 4; ctx.font = `400 ${size}px ${serif}`; }
     ctx.shadowColor = "rgba(255,226,170,0.55)"; ctx.shadowBlur = 22; ctx.fillStyle = "#f7ecd6";
     ctx.fillText(title, 512, 150);
   }

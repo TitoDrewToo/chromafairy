@@ -3,6 +3,7 @@ import GlobalPageTransition from "../components/global-page-transition";
 import ClientErrorMonitor from "../components/client-error-monitor";
 import PageViewTracker from "../components/page-view-tracker";
 import { absoluteUrl, SITE_DESCRIPTION, SITE_NAME, SITE_URL } from "../lib/site";
+import { fontVariables } from "./fonts";
 import "./globals.css";
 
 export const metadata: Metadata = {
@@ -17,14 +18,8 @@ export const metadata: Metadata = {
 
 export default function RootLayout({ children }: Readonly<{ children: React.ReactNode }>) {
   return (
-    <html lang="en">
+    <html className={fontVariables} lang="en">
       <head>
-        <link rel="preconnect" href="https://fonts.googleapis.com" />
-        <link rel="preconnect" href="https://fonts.gstatic.com" crossOrigin="anonymous" />
-        <link
-          href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,400;0,500;0,600;1,400&family=Jost:wght@300;400;500&family=Sacramento&family=WindSong:wght@400;500&display=swap"
-          rel="stylesheet"
-        />
         <link rel="preload" as="audio" href="/audio/mixkit-small-waves-harbor-rocks-1208-loop.mp3" type="audio/mpeg" />
         <link rel="preload" as="image" href="/assets/paintings/01_IMG_8693.jpg" type="image/jpeg" />
       </head>
