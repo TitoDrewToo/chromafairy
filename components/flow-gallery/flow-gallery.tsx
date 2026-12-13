@@ -8,14 +8,16 @@ import type { CatalogueWork } from "../shop-catalogue";
 import type { FlowGalleryController } from "./engine";
 import LookCloser from "./look-closer";
 
-type Props = { works: CatalogueWork[]; toolbar: ReactNode; onFail: (reason: string) => void };
+type Props = { works: CatalogueWork[]; toolbar: ReactNode; onFail: (reason: string) => void; /** The gallery is genuinely ready: shaders compiled, nearest paintings uploaded, first frame drawn. */ onReady?: () => void };
 
-export default function FlowGallery({ works, toolbar, onFail }: Props) {
+export default function FlowGallery({ works, toolbar, onFail, onReady }: Props) {
   const layout = useMemo(() => buildLayout(works), [works]);
   const rootRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const controllerRef = useRef<FlowGalleryController | null>(null);
   const failRef = useRef(onFail);
+  const readyRef = useRef(onReady);
+  const [tap, setTap] = useState<{ x: number; y: number; key: number } | null>(null);
   const [ready, setReady] = useState(false);
   const [view, setView] = useState({ wing: 0, focus: -1 });
   const [hover, setHover] = useState<{ index: number; x: number; y: number } | null>(null);
@@ -27,7 +29,7 @@ export default function FlowGallery({ works, toolbar, onFail }: Props) {
   const focusRef = useRef(focusIndex);
   useEffect(() => { viewRef.current = view; openRef.current = openIndex; focusRef.current = focusIndex; controllerRef.current?.setInteractive(openIndex === null); controllerRef.current?.setViewing(openIndex ?? -1); });
 
-  useEffect(() => { failRef.current = onFail; }, [onFail]);
+  useEffect(() => { failRef.current = onFail; readyRef.current = onReady; }, [onFail, onReady]);
 
   useEffect(() => {
     const canvas = canvasRef.current; const root = rootRef.current;
@@ -45,7 +47,9 @@ export default function FlowGallery({ works, toolbar, onFail }: Props) {
           canvas, root, layout,
           mobile: window.innerWidth < 760 || window.matchMedia("(pointer: coarse)").matches,
           reducedMotion: window.matchMedia("(prefers-reduced-motion: reduce)").matches,
-          onState: (next) => setView(next), onHover: setHover, onFocus: (index) => { setFocusIndex(index); if (index < 0) setPiece(null); }, onPiece: setPiece, onReady: () => setReady(true), onFail: fail,
+          onState: (next) => setView(next), onHover: setHover, onFocus: (index) => { setFocusIndex(index); if (index < 0) setPiece(null); }, onPiece: setPiece, onFail: fail,
+          onTap: (at) => setTap({ ...at, key: performance.now() }),
+          onReady: () => { setReady(true); readyRef.current?.(); },
         });
       } catch (error) { fail(error); }
     }).catch(fail);
@@ -74,7 +78,8 @@ export default function FlowGallery({ works, toolbar, onFail }: Props) {
     <div className="cf-fg" data-ready={ready} ref={rootRef} role="region" tabIndex={-1} aria-label="Flow Gallery, a walkable corridor of original paintings">
       <canvas aria-hidden="true" className="cf-fg-canvas" ref={canvasRef} />
       <div aria-hidden="true" className="cf-fg-vignette" />
-      <div className="cf-fg-top">
+      {tap && <span aria-hidden="true" className="cf-fg-tap" key={tap.key} onAnimationEnd={() => setTap(null)} style={{ left: tap.x, top: tap.y }} />}
+      <div className="cf-fg-top" data-cf-ui>
         <Link className="cf-fg-back" href="/">← Back home</Link>
         {toolbar}
       </div>
@@ -83,12 +88,12 @@ export default function FlowGallery({ works, toolbar, onFail }: Props) {
       {!ready && <div className="cf-fg-loading" role="status">Opening the gallery…</div>}
       <button aria-label="Previous piece" className="cf-fg-arrow cf-fg-arrow-prev" onClick={() => controllerRef.current?.step(-1)} type="button">‹</button>
       <button aria-label="Next piece" className="cf-fg-arrow cf-fg-arrow-next" onClick={() => controllerRef.current?.step(1)} type="button">›</button>
-      <div className="cf-fg-caption">
+      <div className="cf-fg-caption" data-cf-ui>
         <div className="cf-fg-piece" aria-live="polite">{focused ? `${focused.title} · ${focused.year}` : " "}</div>
         <div className="cf-fg-walking">
           <span>You are walking through · <strong>{wing?.name}</strong></span>
         </div>
-        <div className="cf-fg-hint">Scroll or drag to walk · hover a painting, click to move in</div>
+        <div className="cf-fg-hint"><span className="cf-fg-hint-mouse">Scroll or drag to walk · hover a painting, click to move in</span><span className="cf-fg-hint-touch">Swipe to walk · tap a painting to move in</span></div>
       </div>
       {openIndex !== null && layout.hangings[openIndex] && <LookCloser onClose={() => setOpenIndex(null)} restoreFocus={() => rootRef.current?.focus()} work={layout.hangings[openIndex].work} />}
       <nav aria-label="All works (gallery list)" className="cf-sr-only">

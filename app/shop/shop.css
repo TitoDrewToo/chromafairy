@@ -930,3 +930,16 @@
   .shop-gallery-frame:first-child { grid-column: auto; aspect-ratio: .82; }
   .shop-product { padding-top: 32px; }
 }
+
+/* ---- tap targets and press feedback (Grid view, inquiry modal) ---- */
+.shop-filter, .shop-year-toggle, .shop-inquire, .shop-inquiry-modal-close, .shop-back { -webkit-tap-highlight-color: transparent; touch-action: manipulation; }
+.shop-filter { transition: background 220ms ease, color 220ms ease, border-color 220ms ease, scale 90ms ease-out; }
+.shop-filter:active, .shop-inquire:active, .shop-inquiry-modal-close:active { scale: .95; transition-duration: 50ms; }
+.shop-year-toggle:active { opacity: .7; }
+.shop-back { display: inline-flex; align-items: center; min-height: 44px; }
+@media (pointer: coarse) {
+  .shop-filter { min-height: 44px; padding: 12px 16px; }
+  .shop-inquiry-modal-close { width: 44px; height: 44px; }
+  .shop-year-toggle { min-height: 44px; }
+}
+@media (prefers-reduced-motion: reduce) { .shop-filter, .shop-inquire, .shop-inquiry-modal-close { transition: none; } }

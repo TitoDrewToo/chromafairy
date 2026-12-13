@@ -18,6 +18,8 @@
 .cf-view-toggle[data-tone="dark"] button:hover:not([aria-pressed="true"]):not(:disabled) { color: #fff; }
 
 html.cf-gallery-active, html.cf-gallery-active body { overflow: hidden; }
+/* The shop header sits under the gallery while it is open: stop its main-thread shimmer repaint. */
+html.cf-gallery-active .shop-brand, html.cf-gallery-active .shop-brand::after { animation: none; }
 
 .cf-fg { position: fixed; z-index: 20; inset: 0; overflow: hidden; background: #0b0a0c; color: #f7ecd6; font-family: var(--font-jost), system-ui, sans-serif; touch-action: none; user-select: none; -webkit-user-select: none; }
 .cf-fg-canvas { position: absolute; inset: 0; display: block; width: 100%; height: 100%; opacity: 0; transition: opacity 900ms ease; }
@@ -25,8 +27,9 @@ html.cf-gallery-active, html.cf-gallery-active body { overflow: hidden; }
 .cf-fg-vignette { position: absolute; inset: 0; pointer-events: none; background: radial-gradient(ellipse at 50% 46%, transparent 46%, rgba(6, 5, 6, .55) 100%); }
 .cf-fg-loading { position: absolute; inset: 0; display: grid; place-items: center; color: rgba(231, 206, 150, .85); font-size: 12px; letter-spacing: .3em; text-transform: uppercase; pointer-events: none; }
 
-.cf-fg-top { position: absolute; z-index: 2; top: 0; right: 0; left: 0; display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: max(18px, env(safe-area-inset-top)) clamp(16px, 3vw, 36px) 0; }
-.cf-fg-back { color: rgba(247, 236, 214, .8); font-size: 11px; letter-spacing: .2em; text-decoration: none; text-transform: uppercase; }
+.cf-fg-top { position: absolute; z-index: 2; top: 0; right: 0; left: 0; pointer-events: none; display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: max(18px, env(safe-area-inset-top)) clamp(16px, 3vw, 36px) 0; }
+.cf-fg-top > * { pointer-events: auto; }
+.cf-fg-back { display: inline-flex; align-items: center; min-height: 44px; margin-left: -8px; padding: 0 8px; border-radius: 999px; color: rgba(247, 236, 214, .8); font-size: 11px; letter-spacing: .2em; text-decoration: none; text-transform: uppercase; }
 .cf-fg-back:hover, .cf-fg-back:focus-visible { color: #fff; }
 
 .cf-fg-arrow { position: absolute; z-index: 2; top: 50%; display: grid; width: 48px; height: 48px; place-items: center; transform: translateY(-50%); border: 1px solid rgba(231, 206, 150, .35); border-radius: 50%; background: rgba(12, 10, 9, .4); backdrop-filter: blur(6px); color: #f7ecd6; cursor: pointer; font-size: 28px; line-height: 1; transition: background .2s ease, border-color .2s ease; }
@@ -36,7 +39,9 @@ html.cf-gallery-active, html.cf-gallery-active body { overflow: hidden; }
 .cf-fg-arrow-next { right: clamp(10px, 2vw, 28px); }
 
 .cf-fg-caption { position: absolute; z-index: 2; right: 0; bottom: 0; left: 0; display: grid; justify-items: center; gap: 8px; padding: 40px 72px max(18px, env(safe-area-inset-bottom)); background: linear-gradient(to top, rgba(8, 7, 8, .72), transparent); pointer-events: none; text-align: center; }
-.cf-fg-caption > * { pointer-events: auto; }
+/* caption text lets swipes through to the canvas; only real controls take taps */
+.cf-fg-caption > * { pointer-events: none; }
+.cf-fg-caption button, .cf-fg-caption a { pointer-events: auto; }
 .cf-fg-piece { min-height: 1.2em; font-family: var(--font-cormorant), Georgia, serif; font-size: clamp(20px, 2.6vw, 28px); letter-spacing: .01em; }
 .cf-fg-walking { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 6px 18px; font-size: 11px; letter-spacing: .16em; text-transform: uppercase; color: rgba(247, 236, 214, .78); }
 .cf-fg-walking strong { font-weight: 500; color: #f0dcae; }
@@ -47,10 +52,9 @@ html.cf-gallery-active, html.cf-gallery-active body { overflow: hidden; }
 
 @media (max-width: 720px) {
   .cf-fg-caption { padding: 36px 14px max(14px, env(safe-area-inset-bottom)); }
-  .cf-fg-arrow { top: auto; bottom: 120px; width: 42px; height: 42px; transform: none; }
+  .cf-fg-arrow { top: auto; bottom: 120px; width: 46px; height: 46px; transform: none; }
   .cf-fg-walking { flex-direction: column; gap: 2px; }
-  .cf-fg-hint { display: none; }
-  .cf-view-toggle button { padding: 8px 11px; }
+  .cf-view-toggle button { padding: 8px 12px; }
 }
 @media (prefers-reduced-motion: reduce) {
   .cf-fg-canvas { transition: none; }
@@ -62,7 +66,7 @@ html.cf-gallery-active, html.cf-gallery-active body { overflow: hidden; }
 .cf-lc-backdrop { position: absolute; z-index: 5; inset: 0; display: grid; place-items: center; padding: 18px; background: rgba(8, 7, 8, .82); animation: cf-lc-fade 200ms ease-out both; touch-action: auto; user-select: text; -webkit-user-select: text; }
 @media (hover: hover) and (min-width: 900px) { .cf-lc-backdrop { backdrop-filter: blur(8px); } }
 .cf-lc { position: relative; display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(280px, .75fr); gap: clamp(20px, 3vw, 44px); width: min(1080px, 100%); max-height: calc(100dvh - 36px); overflow-y: auto; padding: clamp(18px, 3vw, 36px); background: var(--shop-paper, #fbfaf7); color: var(--shop-ink, #171716); box-shadow: 0 30px 90px rgba(0, 0, 0, .5); animation: cf-lc-rise 260ms cubic-bezier(.2, .8, .2, 1) both; }
-.cf-lc-close { position: absolute; z-index: 1; top: 12px; right: 14px; width: 36px; height: 36px; border: 1px solid var(--shop-line, #ded9cf); border-radius: 50%; background: var(--shop-paper, #fbfaf7); color: var(--shop-muted, #77736b); cursor: pointer; font-size: 24px; line-height: 1; }
+.cf-lc-close { position: absolute; z-index: 1; top: 10px; right: 10px; width: 44px; height: 44px; border: 1px solid var(--shop-line, #ded9cf); border-radius: 50%; background: var(--shop-paper, #fbfaf7); color: var(--shop-muted, #77736b); cursor: pointer; font-size: 24px; line-height: 1; }
 .cf-lc-close:hover, .cf-lc-close:focus-visible { border-color: var(--shop-gold, #a6844d); color: var(--shop-ink, #171716); }
 .cf-lc-art { display: grid; place-items: center; min-height: 0; padding: clamp(10px, 2vw, 22px); background: var(--shop-soft, #f1eee7); }
 .cf-lc-art img { display: block; max-width: 100%; max-height: min(72dvh, 760px); object-fit: contain; box-shadow: 0 0 0 7px #2b2118, 0 14px 34px rgba(0, 0, 0, .28); }
@@ -75,7 +79,7 @@ html.cf-gallery-active, html.cf-gallery-active body { overflow: hidden; }
 .cf-lc-dims { color: var(--shop-muted, #77736b); font-size: 13px; }
 .cf-lc-dims span { margin-right: 8px; letter-spacing: .14em; text-transform: uppercase; font-size: 10px; }
 .cf-lc-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 16px; margin-top: 16px; }
-.cf-lc-view { padding: 12px 22px; border: 1px solid var(--shop-ink, #171716); color: var(--shop-ink, #171716); font-size: 12px; letter-spacing: .18em; text-decoration: none; text-transform: uppercase; }
+.cf-lc-view { display: inline-flex; align-items: center; min-height: 44px; padding: 12px 22px; border: 1px solid var(--shop-ink, #171716); color: var(--shop-ink, #171716); font-size: 12px; letter-spacing: .18em; text-decoration: none; text-transform: uppercase; }
 .cf-lc-view:hover, .cf-lc-view:focus-visible { background: var(--shop-ink, #171716); color: var(--shop-paper, #fbfaf7); }
 .cf-lc-actions .shop-inquire { margin-top: 0; }
 @keyframes cf-lc-fade { from { opacity: 0; } to { opacity: 1; } }
@@ -83,5 +87,40 @@ html.cf-gallery-active, html.cf-gallery-active body { overflow: hidden; }
 @media (max-width: 820px) { .cf-lc { grid-template-columns: 1fr; } .cf-lc-art img { max-height: 46dvh; } }
 @media (prefers-reduced-motion: reduce) { .cf-lc-backdrop, .cf-lc { animation: none; } }
 
-.cf-fg-piecebtn { position: absolute; z-index: 3; padding: 11px 24px; transform: translateX(-50%); border: 1px solid rgba(231, 206, 150, .75); border-radius: 999px; background: rgba(14, 11, 9, .62); color: #f7ecd6; cursor: pointer; font: 400 11px/1 var(--font-jost), system-ui, sans-serif; letter-spacing: .22em; text-transform: uppercase; animation: cf-lc-fade 300ms ease-out both; }
+.cf-fg-piecebtn { position: absolute; z-index: 3; min-height: 44px; padding: 14px 26px; transform: translateX(-50%); border: 1px solid rgba(231, 206, 150, .75); border-radius: 999px; background: rgba(14, 11, 9, .62); color: #f7ecd6; cursor: pointer; font: 400 11px/1 var(--font-jost), system-ui, sans-serif; letter-spacing: .22em; text-transform: uppercase; animation: cf-lc-fade 300ms ease-out both; }
 .cf-fg-piecebtn:hover, .cf-fg-piecebtn:focus-visible { background: rgba(231, 206, 150, .92); color: #1a1510; outline: none; }
+
+/* ---- tap targets and press feedback (every control at least 44x44, instant response on press) ---- */
+.cf-view-toggle button { min-height: 38px; }
+.cf-view-toggle { padding: 3px; }
+@media (pointer: coarse) { .cf-view-toggle button { min-height: 44px; min-width: 64px; } }
+.cf-fg-arrow, .cf-fg-piecebtn, .cf-fg-back, .cf-view-toggle button, .cf-lc-close, .cf-lc-view { -webkit-tap-highlight-color: transparent; touch-action: manipulation; }
+.cf-fg-arrow { transition: background .2s ease, border-color .2s ease, scale .09s ease-out; }
+.cf-fg-arrow:active { scale: .9; border-color: rgba(231, 206, 150, .95); background: rgba(231, 206, 150, .22); transition-duration: .05s; }
+.cf-fg-piecebtn { transition: background .2s ease, color .2s ease, scale .09s ease-out; }
+.cf-fg-piecebtn:active { scale: .95; background: rgba(231, 206, 150, .92); color: #1a1510; transition-duration: .05s; }
+.cf-fg-back { transition: color .2s ease, background .15s ease; }
+.cf-fg-back:active { background: rgba(231, 206, 150, .16); color: #fff; }
+.cf-view-toggle button { transition: background .2s ease, color .2s ease, scale .09s ease-out; }
+.cf-view-toggle button:active:not(:disabled) { scale: .94; transition-duration: .05s; }
+.cf-lc-close { transition: border-color .2s ease, color .2s ease, scale .09s ease-out; }
+.cf-lc-close:active, .cf-lc-view:active { scale: .94; }
+/* touch screens: a tapped button must not keep its hover look */
+@media (hover: none) {
+  .cf-fg-arrow:hover:not(:active) { border-color: rgba(231, 206, 150, .35); background: rgba(12, 10, 9, .4); }
+}
+
+/* tap on a painting: a quick ring where the finger landed, while the camera starts to move in */
+.cf-fg-tap { position: absolute; z-index: 3; width: 56px; height: 56px; margin: -28px 0 0 -28px; border: 1px solid rgba(247, 236, 214, .85); border-radius: 50%; pointer-events: none; animation: cf-fg-tap 520ms cubic-bezier(.2, .7, .2, 1) both; }
+@keyframes cf-fg-tap { from { opacity: .9; transform: scale(.35); } to { opacity: 0; transform: scale(1.25); } }
+
+/* hint line: mouse wording by default, touch wording on touch screens */
+.cf-fg-hint-touch { display: none; }
+@media (hover: none) and (pointer: coarse) {
+  .cf-fg-hint-mouse { display: none; }
+  .cf-fg-hint-touch { display: inline; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .cf-fg-tap { animation: none; opacity: 0; }
+  .cf-fg-arrow, .cf-fg-piecebtn, .cf-view-toggle button, .cf-lc-close { transition: none; }
+}
