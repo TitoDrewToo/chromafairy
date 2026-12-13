@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import type { Metadata } from "next";
+import { preload } from "react-dom";
 import HomeClient from "../components/home-client";
 import type { HomeShopPreviewItem } from "../components/home-shop-preview";
 import { absoluteUrl } from "../lib/site";
@@ -31,6 +32,10 @@ function getHomeSource() {
 }
 
 export default async function HomePage() {
+  // Home-only preloads (they used to sit in the root layout and load on every page): the default ambient wave
+  // and the first painting of the background.
+  preload("/audio/mixkit-small-waves-harbor-rocks-1208-loop.mp3", { as: "audio", type: "audio/mpeg" });
+  preload("/assets/paintings/01_IMG_8693.jpg", { as: "image", type: "image/jpeg", fetchPriority: "high" });
   const source = getHomeSource();
   const [content, shopPreview] = await Promise.all([getLandingPageContent({ publishedOnly: true }), getHomeShopPreview()]);
   return <HomeClient {...source} markup={injectLandingMarkup(source.markup, content)} shopPreview={shopPreview} />;

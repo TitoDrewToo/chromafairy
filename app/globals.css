@@ -207,6 +207,7 @@ textarea:focus-visible {
   height: var(--fairy-size, 108px);
   transform-origin: center;
   animation: fairy-life 4.8s ease-in-out infinite;
+  will-change: transform;
 }
 
 .animated-fairy-art img,
@@ -309,37 +310,87 @@ textarea:focus-visible {
   filter: drop-shadow(0 5px 9px rgba(166, 132, 77, .18));
 }
 
+/* Glow pulse: a pre-softened gradient layer animated by opacity/transform only (an animated drop-shadow
+   filter repaints on the main thread and freezes while it is busy). */
+.animated-fairy-glow {
+  position: absolute;
+  inset: -16% -26%;
+  display: block;
+  border-radius: 50%;
+  background: radial-gradient(closest-side, rgba(87, 232, 255, .26), rgba(255, 102, 196, .12) 58%, rgba(255, 102, 196, 0) 100%);
+  opacity: 0;
+  transform: scale(.9);
+  animation: fairy-glow 4.8s ease-in-out infinite;
+  will-change: opacity, transform;
+}
+
+/* Shimmer: the logo-shaped mask stays still; a wide gradient band slides through it with transform. */
 .animated-fairy-shimmer {
-  background: var(--chroma-gradient);
-  background-size: 260% 100%;
+  overflow: hidden;
   mix-blend-mode: screen;
   opacity: calc(var(--fairy-intensity, .72) * .9);
-  mask-image: url('/fairy-logo-option-v2.png');
+  mask-image: url('/fairy-logo-v2-384.webp');
   mask-position: center;
   mask-repeat: no-repeat;
   mask-size: contain;
-  -webkit-mask-image: url('/fairy-logo-option-v2.png');
+  -webkit-mask-image: url('/fairy-logo-v2-384.webp');
   -webkit-mask-position: center;
   -webkit-mask-repeat: no-repeat;
   -webkit-mask-size: contain;
-  animation: fairy-shimmer calc(var(--chroma-duration) * .82) linear infinite;
+}
+
+.animated-fairy-shimmer-band {
+  position: absolute;
+  top: 0;
+  left: 0;
+  display: block;
+  width: 520%;
+  height: 100%;
+  background: var(--chroma-gradient);
+  background-repeat: repeat-x;
+  background-size: 50% 100%;
+  transform: translate3d(-50%, 0, 0);
+  animation: fairy-shimmer-slide calc(var(--chroma-duration) * .82) linear infinite;
+  will-change: transform;
 }
 
 @keyframes fairy-life {
-  0%, 100% {
-    filter: drop-shadow(0 5px 9px rgba(166, 132, 77, .2));
-    transform: scale(1);
-  }
-  50% {
-    filter: drop-shadow(0 6px 14px rgba(87, 232, 255, .34)) drop-shadow(0 0 11px rgba(255, 102, 196, .2));
-    transform: scale(1.025);
-  }
+  0%, 100% { transform: scale(1); }
+  50% { transform: scale(1.025); }
 }
 
+@keyframes fairy-glow {
+  0%, 100% { opacity: .2; transform: scale(.92); }
+  50% { opacity: 1; transform: scale(1.04); }
+}
+
+@keyframes fairy-shimmer-slide {
+  from { transform: translate3d(-50%, 0, 0); }
+  to { transform: translate3d(0, 0, 0); }
+}
+
+/* Still used by the shop/blog header brand (::after cannot hold a sliding child). */
 @keyframes fairy-shimmer {
   from { background-position: 120% 50%; }
   to { background-position: -20% 50%; }
 }
+
+.global-fairy-buffer-note {
+  position: absolute;
+  top: calc(50% + 86px);
+  left: 0;
+  right: 0;
+  margin: 0;
+  color: #8a7a5c;
+  font: 400 11px/1.4 var(--font-jost), system-ui, sans-serif;
+  letter-spacing: .24em;
+  text-align: center;
+  text-transform: uppercase;
+  opacity: 0;
+  transition: opacity .6s ease;
+}
+
+.global-fairy-buffer-note.is-visible { opacity: 1; }
 
 @media (prefers-reduced-motion: reduce) {
 .global-page-frame,
@@ -356,8 +407,11 @@ textarea:focus-visible {
   transform: none;
 }
 
-.global-fairy-buffer { display: none; }
+/* Reduced motion: the cover stays, still (no fade, no fairy motion), until the page is ready. */
+.global-fairy-buffer { transition: none; }
 
 .animated-fairy-art,
-.animated-fairy-shimmer { animation: none; }
+.animated-fairy-glow,
+.animated-fairy-shimmer-band { animation: none; }
+.animated-fairy-glow { opacity: .5; }
 }

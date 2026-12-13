@@ -25,7 +25,7 @@ export default function ShopPage() {
           <header className="shop-header">
             <Link className="shop-back chroma-text" href="/">← Back home</Link>
             <Link aria-label="Chroma Fairy home" className="shop-brand chroma-text" href="/">
-              <img alt="Chroma Fairy" src="/fairy-logo-option-v2.png" />
+              <img alt="Chroma Fairy" decoding="async" height={384} src="/fairy-logo-v2-384.webp" width={256} />
             </Link>
           </header>
           <section className="shop-intro">

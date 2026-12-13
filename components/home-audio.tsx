@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import { holdSplash } from "../lib/splash-readiness";
 
 const WAVE_TRACKS = [
   { label: "Wave 1", src: "/audio/mixkit-sea-waves-loop-1196-seamless.mp3" },
@@ -9,6 +10,7 @@ const WAVE_TRACKS = [
   { label: "Wave 4", src: "/audio/mixkit-small-waves-harbor-rocks-1208-loop.mp3" },
 ] as const;
 const DEFAULT_WAVE_INDEX = 3;
+const AUDIO_HOLD_MAX_MS = 3000;
 const EFFECT_TRACKS = {
   sparkle: "/audio/mixkit-fairy-magic-sparkle-871.mp3",
   glitter: "/audio/mixkit-fairy-glitter-867.mp3",
@@ -29,11 +31,17 @@ export default function HomeAudio() {
     if (!audio) return;
     const effects = effectRefs.current;
     let audioReady = false;
+    // The splash waits briefly for the ambient track, never longer than AUDIO_HOLD_MAX_MS: sound is not worth
+    // keeping the page covered on a slow connection.
+    const releaseSplash = holdSplash("home-audio");
+    const audioHoldTimer = window.setTimeout(releaseSplash, AUDIO_HOLD_MAX_MS);
     const signalAudioReady = () => {
       if (audioReady) return;
       audioReady = true;
+      releaseSplash();
       window.dispatchEvent(new Event("cf-home-audio-ready"));
     };
+    if (audio.readyState >= HTMLMediaElement.HAVE_FUTURE_DATA) signalAudioReady();
 
     audio.volume = 0.18;
     audio.addEventListener("canplay", signalAudioReady, { once: true });
@@ -79,6 +87,8 @@ export default function HomeAudio() {
 
     window.addEventListener("cf-audio-effect", onEffect);
     return () => {
+      releaseSplash();
+      window.clearTimeout(audioHoldTimer);
       audio.pause();
       audio.currentTime = 0;
       window.removeEventListener("cf-audio-effect", onEffect);

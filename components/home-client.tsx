@@ -6,6 +6,7 @@ import AnimatedFairy from "./animated-fairy";
 import HomeShopPreview, { type HomeShopPreviewItem } from "./home-shop-preview";
 import InquiryForm from "./inquiry-form";
 import { PAINTING_TEXTURES, isPaintingBackgroundVariant, type PaintingBackgroundVariant } from "./backgrounds/painting-textures";
+import { holdSplash } from "../lib/splash-readiness";
 
 type HomeClientProps = {
   styles: string;
@@ -73,6 +74,14 @@ export default function HomeClient({ styles, markup, shopPreview }: HomeClientPr
   const [commissionMount, setCommissionMount] = useState<HTMLElement | null>(null);
   const [shopPreviewMount, setShopPreviewMount] = useState<HTMLElement | null>(null);
   const backgroundVariantRef = useRef<PaintingBackgroundVariant | null>(null);
+
+  // The splash waits for the painted background (its first frame, or the static fallback). Every background path
+  // below ends in "cf-home-background-ready", including the error and no-WebGL fallbacks.
+  useEffect(() => {
+    const release = holdSplash("home-background");
+    window.addEventListener("cf-home-background-ready", release);
+    return () => { window.removeEventListener("cf-home-background-ready", release); release(); };
+  }, []);
 
   useEffect(() => {
     const root = rootRef.current;
@@ -455,7 +464,12 @@ export default function HomeClient({ styles, markup, shopPreview }: HomeClientPr
     const program = gl.createProgram();
     const vertexShader = shader(gl.VERTEX_SHADER, vs);
     const fragmentShader = shader(gl.FRAGMENT_SHADER, fs);
-    if (!program || !vertexShader || !fragmentShader) return;
+    if (!program || !vertexShader || !fragmentShader) {
+      fallback.style.display = "block";
+      canvas.style.display = "none";
+      signalBackgroundReady();
+      return;
+    }
     gl.attachShader(program, vertexShader);
     gl.attachShader(program, fragmentShader);
     gl.linkProgram(program);
@@ -469,7 +483,7 @@ export default function HomeClient({ styles, markup, shopPreview }: HomeClientPr
 
     gl.useProgram(program);
     const buffer = gl.createBuffer();
-    if (!buffer) return;
+    if (!buffer) { signalBackgroundReady(); return; }
     gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
     gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 3, -1, -1, 3]), gl.STATIC_DRAW);
     const position = gl.getAttribLocation(program, "p");

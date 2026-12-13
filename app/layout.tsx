@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import GlobalPageTransition from "../components/global-page-transition";
 import ClientErrorMonitor from "../components/client-error-monitor";
 import PageViewTracker from "../components/page-view-tracker";
+import { FAIRY_LOGO_LIGHT } from "../lib/brand";
 import { absoluteUrl, SITE_DESCRIPTION, SITE_NAME, SITE_URL } from "../lib/site";
 import { fontVariables } from "./fonts";
 import "./globals.css";
@@ -20,8 +21,8 @@ export default function RootLayout({ children }: Readonly<{ children: React.Reac
   return (
     <html className={fontVariables} lang="en">
       <head>
-        <link rel="preload" as="audio" href="/audio/mixkit-small-waves-harbor-rocks-1208-loop.mp3" type="audio/mpeg" />
-        <link rel="preload" as="image" href="/assets/paintings/01_IMG_8693.jpg" type="image/jpeg" />
+        {/* the splash logo is on screen from the first paint on every page */}
+        <link rel="preload" as="image" href={FAIRY_LOGO_LIGHT} type="image/webp" fetchPriority="high" />
       </head>
       <body><ClientErrorMonitor /><PageViewTracker /><GlobalPageTransition>{children}</GlobalPageTransition></body>
     </html>
