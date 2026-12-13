@@ -1,4 +1,5 @@
 import { PAINTING_TEXTURES } from "./painting-textures";
+import { createHomeGovernor } from "./render-budget-home";
 
 const V3_VERTEX = `
 precision highp float; varying vec2 vUv; varying float vDepth; varying float vH;
@@ -39,7 +40,8 @@ export function init(canvas: HTMLCanvasElement): () => void {
       const connection = (navigator as Navigator & { connection?: { saveData?: boolean } }).connection;
       const lowPower = Boolean(connection?.saveData);
       const staticMode = reduced || lowPower;
-      const dpr = Math.min(window.devicePixelRatio || 1, window.innerWidth < 700 ? 1.25 : 1.75);
+      const governor = createHomeGovernor();
+      let dpr = governor.ratio(window.innerWidth, window.innerHeight, window.devicePixelRatio || 1);
       const rendererInstance = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true }); renderer = rendererInstance;
       rendererInstance.setPixelRatio(dpr); rendererInstance.setSize(window.innerWidth, window.innerHeight, false); rendererInstance.setClearColor(0x000000, 0);
       if ("outputColorSpace" in rendererInstance) rendererInstance.outputColorSpace = THREE.SRGBColorSpace; else (rendererInstance as unknown as { outputEncoding: number }).outputEncoding = 3001;
@@ -47,7 +49,9 @@ export function init(canvas: HTMLCanvasElement): () => void {
       const tileW = 140, tileL = 70, step = tileL - 24, N = PAINTING_TEXTURES.length;
       const segX = window.innerWidth < 700 ? 52 : 84, segY = window.innerWidth < 700 ? 42 : 64;
       const background = new THREE.Color(0x070b12); const materials: any[] = []; const geometries: any[] = []; const textures: any[] = [];
-      let firstReady = false; const reveal = () => { if (!firstReady && !disposed) { firstReady = true; canvas.style.opacity = "1"; window.dispatchEvent(new Event("cf-home-background-ready")); } };
+      // Compile while the first painting downloads; reveal (and release the splash) only after a first frame.
+      let compiled: Promise<unknown> = Promise.resolve();
+      let firstReady = false; const reveal = () => { if (!firstReady && !disposed) { firstReady = true; void compiled.then(() => { if (disposed) return; rendererInstance.render(scene, camera); canvas.style.opacity = "1"; window.dispatchEvent(new Event("cf-home-background-ready")); }); } };
       canvas.style.opacity = "0"; canvas.style.transition = "opacity 500ms ease";
       const loader = new THREE.TextureLoader();
       for (let i = 0; i < N; i += 1) {
@@ -57,14 +61,16 @@ export function init(canvas: HTMLCanvasElement): () => void {
         const geometry = new THREE.PlaneGeometry(tileW, tileL, segX, segY); const mesh = new THREE.Mesh(geometry, material); mesh.rotation.x = -Math.PI / 2; mesh.position.z = -i * step; mesh.renderOrder = N - i; scene.add(mesh); materials.push(material); geometries.push(geometry);
         if (!staticMode || i === 0) loader.load(PAINTING_TEXTURES[i], (texture) => { if (disposed) { texture.dispose(); return; } texture.minFilter = THREE.LinearFilter; texture.magFilter = THREE.LinearFilter; texture.wrapS = texture.wrapT = THREE.ClampToEdgeWrapping; texture.anisotropy = Math.min(4, rendererInstance.capabilities.getMaxAnisotropy()); material.uniforms.uTex.value = texture; material.uniforms.uTexRes.value.set(texture.image.width, texture.image.height); textures.push(texture); if (i === 0) reveal(); }, undefined, (error) => { if (i === 0) signalError(); else console.warn("Chroma Fairy V3 painting failed to load", error); });
       }
+      compiled = rendererInstance.compileAsync(scene, camera).catch(() => rendererInstance.compile(scene, camera));
       let hStart = 19; let target = 0, current = 0; const mouse = { x: 0, y: 0 };
       const progress = () => { const total = document.documentElement.scrollHeight - window.innerHeight; return total > 0 ? Math.min(1, Math.max(0, window.pageYOffset / total)) : 0; };
       target = progress();
-      const resize = () => { rendererInstance.setSize(window.innerWidth, window.innerHeight, false); camera.aspect = window.innerWidth / window.innerHeight; camera.updateProjectionMatrix(); const vfov = 46 * Math.PI / 180; const hfovHalf = Math.atan(Math.tan(vfov / 2) * camera.aspect); hStart = Math.min((tileW * .98) / (2 * Math.tan(hfovHalf)), (tileL * .98) / (2 * Math.tan(vfov / 2))); materials.forEach((m) => m.uniforms.uRes.value.set(window.innerWidth * dpr, window.innerHeight * dpr)); };
+      const resize = () => { dpr = governor.ratio(window.innerWidth, window.innerHeight, window.devicePixelRatio || 1); rendererInstance.setPixelRatio(dpr); rendererInstance.setSize(window.innerWidth, window.innerHeight, false); camera.aspect = window.innerWidth / window.innerHeight; camera.updateProjectionMatrix(); const vfov = 46 * Math.PI / 180; const hfovHalf = Math.atan(Math.tan(vfov / 2) * camera.aspect); hStart = Math.min((tileW * .98) / (2 * Math.tan(hfovHalf)), (tileL * .98) / (2 * Math.tan(vfov / 2))); materials.forEach((m) => m.uniforms.uRes.value.set(window.innerWidth * dpr, window.innerHeight * dpr)); };
       const onScroll = () => { target = progress(); }; const onMouse = (event: MouseEvent) => { mouse.x = (event.clientX / window.innerWidth - .5) * 2; mouse.y = (event.clientY / window.innerHeight - .5) * 2; };
-      const onVisibility = () => { if (!document.hidden && !animationFrame && !staticMode) animationFrame = requestAnimationFrame(frame); };
+      const onVisibility = () => { if (!document.hidden && !animationFrame && !staticMode) { lastTime = performance.now(); animationFrame = requestAnimationFrame(frame); } };
       const smooth = (x: number) => { const v = Math.min(1, Math.max(0, x)); return v * v * (3 - 2 * v); };
-      const frame = (time: number) => { animationFrame = 0; if (disposed || document.hidden) return; current += (target - current) * (staticMode ? 1 : .06); const p = staticMode ? 0 : current; const emerge = smooth(p / .22); const flareWave = [0,1,1,0,0,1,1,0,0,0,0]; const teVh = Math.max(1, window.innerHeight); const te = Math.min(1, Math.max(0, 1 - (window.pageYOffset / teVh) / .9)); materials.forEach((material, index) => { const wave = staticMode ? 0 : flareWave[index] || 0; material.uniforms.uRelief.value = 2.2 * wave; material.uniforms.uFlare.value = .55 * wave; material.uniforms.uGlow.value = .9 * wave; material.uniforms.uTopExtend.value = te; material.uniforms.uTime.value = time * .001; }); const camZ = -p * (N - 1) * step; const hOb = 16 + Math.sin(p * Math.PI * 3) * 2 * .5; const camY = hStart * (1 - emerge) + hOb * emerge; const lookAhead = .6 * (1 - emerge) + 16 * 1.2 * emerge; const sweepX = Math.sin(p * Math.PI * (N - 1) * .5) * 7 * .5 * emerge; camera.position.set(sweepX + mouse.x * 2 * emerge * .4, camY - mouse.y * emerge * .3, camZ); camera.lookAt(sweepX * .35, -2 * emerge, camZ - lookAhead); rendererInstance.render(scene, camera); animationFrame = requestAnimationFrame(frame); };
+      let lastTime = performance.now();
+      const frame = (time: number) => { animationFrame = 0; if (disposed || document.hidden) return; const verdict = governor.sample((time - lastTime) / 1000); lastTime = time; if ((verdict === "up" && governor.stepUp()) || (verdict === "down" && governor.stepDown())) resize(); current += (target - current) * (staticMode ? 1 : .06); const p = staticMode ? 0 : current; const emerge = smooth(p / .22); const flareWave = [0,1,1,0,0,1,1,0,0,0,0]; const teVh = Math.max(1, window.innerHeight); const te = Math.min(1, Math.max(0, 1 - (window.pageYOffset / teVh) / .9)); materials.forEach((material, index) => { const wave = staticMode ? 0 : flareWave[index] || 0; material.uniforms.uRelief.value = 2.2 * wave; material.uniforms.uFlare.value = .55 * wave; material.uniforms.uGlow.value = .9 * wave; material.uniforms.uTopExtend.value = te; material.uniforms.uTime.value = time * .001; }); const camZ = -p * (N - 1) * step; const hOb = 16 + Math.sin(p * Math.PI * 3) * 2 * .5; const camY = hStart * (1 - emerge) + hOb * emerge; const lookAhead = .6 * (1 - emerge) + 16 * 1.2 * emerge; const sweepX = Math.sin(p * Math.PI * (N - 1) * .5) * 7 * .5 * emerge; camera.position.set(sweepX + mouse.x * 2 * emerge * .4, camY - mouse.y * emerge * .3, camZ); camera.lookAt(sweepX * .35, -2 * emerge, camZ - lookAhead); rendererInstance.render(scene, camera); animationFrame = requestAnimationFrame(frame); };
       resize(); window.addEventListener("resize", resize); window.addEventListener("scroll", onScroll); window.addEventListener("mousemove", onMouse); document.addEventListener("visibilitychange", onVisibility); cleanups.push(() => { window.removeEventListener("resize", resize); window.removeEventListener("scroll", onScroll); window.removeEventListener("mousemove", onMouse); document.removeEventListener("visibilitychange", onVisibility); });
       if (staticMode) { const wait = window.setInterval(() => { if (firstReady) { window.clearInterval(wait); frame(0); } }, 40); cleanups.push(() => window.clearInterval(wait)); } else animationFrame = requestAnimationFrame(frame);
       cleanups.push(() => { scene.clear(); geometries.forEach((geometry) => geometry.dispose()); materials.forEach((material) => material.dispose()); textures.forEach((texture) => texture.dispose()); rendererInstance.dispose(); rendererInstance.forceContextLoss(); });
